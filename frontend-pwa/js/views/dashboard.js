@@ -11,8 +11,8 @@ import {
 } from '../charts.js';
 import { PERFIS, SERIES_LIST, getSerieLabel } from '../config.js';
 import {
-  badgeForColeta, badgeForOficial, esc, exportToCsv,
-  formatNumber, normalizeName, safeJsonParse, showToast
+  badgeForColeta, badgeForOficial, calcularMetricasPorArea, esc, exportToCsv,
+  formatNumber, getAreaForQuestion, getProvaAreas, normalizeName, safeJsonParse, showToast
 } from '../utils.js';
 
 export function compareResultScoreDesc(a, b) {
@@ -37,6 +37,7 @@ export async function renderDashboardView(container, ctx) {
     escopo: 'OFICIAIS', // 'OFICIAIS' | 'PREVIA'
     ano_letivo: '',
     prova_id: provas[0]?.prova_id || '',
+    materia_key: '',
     zona: '',
     escola_id: isEscola ? user.escola_id : '',
     serie: '',
@@ -84,9 +85,34 @@ export async function renderDashboardView(container, ctx) {
       return true;
     });
 
-    const presentesTodos = filteredRows.filter((r) => r.situacao_prova === 'PRESENTE');
+    const selectedProvaObj = filters.prova_id ? provasMap.get(String(filters.prova_id)) : null;
+    const selectedProvaAreas = selectedProvaObj ? getProvaAreas(selectedProvaObj) : [];
+    const isMultiArea = selectedProvaAreas.length > 1;
+    const activeAreaIdx = isMultiArea && filters.materia_key !== '' ? Number(filters.materia_key) : -1;
+    const activeArea = activeAreaIdx >= 0 ? (selectedProvaAreas[activeAreaIdx] || null) : null;
+
+    // Projeta métricas da matéria selecionada (quando o filtro Matéria/Área está ativo)
+    const effectiveRows = filteredRows.map((r) => {
+      if (!activeArea || r.situacao_prova !== 'PRESENTE' || r.nota === '' || r.nota === null || r.nota === undefined) {
+        return r;
+      }
+      const perArea = calcularMetricasPorArea(selectedProvaObj, r.respostas_lidas_json);
+      const am = perArea[activeAreaIdx];
+      if (!am || !am.gabaritoDisponivel) return r;
+      return {
+        ...r,
+        acertos: am.acertos,
+        erros: am.erros,
+        em_branco: am.em_branco,
+        anuladas: am.anuladas,
+        nota: am.nota_equivalente,
+        aproveitamento_pct: am.aproveitamento_pct
+      };
+    });
+
+    const presentesTodos = effectiveRows.filter((r) => r.situacao_prova === 'PRESENTE');
     const presentes = presentesTodos.filter((r) => r.nota !== '' && r.nota !== null && r.nota !== undefined);
-    const ausentes = filteredRows.filter((r) => r.situacao_prova === 'AUSENTE');
+    const ausentes = effectiveRows.filter((r) => r.situacao_prova === 'AUSENTE');
     const totalAvaliados = presentesTodos.length + ausentes.length;
 
     const taxaParticipacao = totalAvaliados > 0 ? (presentesTodos.length / totalAvaliados) * 100 : 0;
@@ -99,6 +125,34 @@ export async function renderDashboardView(container, ctx) {
     const pctAdequado = presentes.length > 0
       ? (presentes.filter((r) => Number(r.aproveitamento_pct || 0) >= 60).length / presentes.length) * 100
       : 0;
+
+    // Comparativo entre matérias (quando prova multidisciplinar está selecionada)
+    let areaComparisonBars = [];
+    if (isMultiArea) {
+      const basePresentes = filteredRows.filter((r) => r.situacao_prova === 'PRESENTE' && r.nota !== '' && r.nota !== null && r.nota !== undefined);
+      if (basePresentes.length > 0) {
+        const aggAreas = selectedProvaAreas.map((a) => ({ ...a, sumPct: 0, sumNota: 0, count: 0 }));
+        for (const r of basePresentes) {
+          const perArea = calcularMetricasPorArea(selectedProvaObj, r.respostas_lidas_json);
+          perArea.forEach((am, i) => {
+            if (am.gabaritoDisponivel && aggAreas[i]) {
+              aggAreas[i].sumPct += Number(am.aproveitamento_pct || 0);
+              aggAreas[i].sumNota += Number(am.nota_equivalente || 0);
+              aggAreas[i].count++;
+            }
+          });
+        }
+        areaComparisonBars = aggAreas
+          .filter((a) => a.count > 0)
+          .map((a) => ({
+            label: a.nome,
+            sub: `Q${a.inicio}–Q${a.fim} • Média equiv. ${formatNumber(a.sumNota / a.count)}`,
+            value: a.sumPct / a.count,
+            color: a.cor_hex
+          }))
+          .sort((a, b) => b.value - a.value);
+      }
+    }
 
     const filteredStatus = (rawData.status_turmas || []).filter((st) => {
       const escObj = escolasMap.get(String(st.escola_id));
@@ -145,13 +199,18 @@ export async function renderDashboardView(container, ctx) {
     if (filters.prova_id && presentes.length > 0) {
       const prv = provasMap.get(String(filters.prova_id));
       const totalQ = Number(prv?.total_questoes || 0);
-      const qAgg = Array.from({ length: totalQ }, (_, i) => ({
-        numero: i + 1,
-        correta: '?',
-        acertos: 0,
-        total: 0,
-        counts: { A: 0, B: 0, C: 0, D: 0, E: 0, BRANCO: 0, ANULADA: 0 }
-      }));
+      const qAgg = Array.from({ length: totalQ }, (_, i) => {
+        const qArea = isMultiArea ? getAreaForQuestion(selectedProvaAreas, i + 1) : null;
+        return {
+          numero: i + 1,
+          correta: '?',
+          acertos: 0,
+          total: 0,
+          areaNome: qArea?.nome || '',
+          areaCor: qArea?.cor_hex || '',
+          counts: { A: 0, B: 0, C: 0, D: 0, E: 0, BRANCO: 0, ANULADA: 0 }
+        };
+      });
       for (const r of presentes) {
         const list = safeJsonParse(r.respostas_lidas_json, []);
         list.forEach((item, idx) => {
@@ -164,13 +223,15 @@ export async function renderDashboardView(container, ctx) {
           if (slot.counts[m] !== undefined) slot.counts[m]++;
         });
       }
-      questionStats = qAgg.map((q) => ({
-        ...q,
-        acertoPct: q.total > 0 ? (q.acertos / q.total) * 100 : 0
-      }));
+      questionStats = qAgg
+        .filter((q) => !activeArea || (q.numero >= activeArea.inicio && q.numero <= activeArea.fim))
+        .map((q) => ({
+          ...q,
+          acertoPct: q.total > 0 ? (q.acertos / q.total) * 100 : 0
+        }));
     }
 
-    const sortedStudents = [...filteredRows]
+    const sortedStudents = [...effectiveRows]
       .filter((r) => {
         if (!filters.busca_aluno) return true;
         const nome = alunosMap.get(String(r.aluno_id))?.nome_completo || r.aluno_id;
@@ -179,8 +240,17 @@ export async function renderDashboardView(container, ctx) {
       .sort(compareResultScoreDesc);
 
     const displayedStudents = sortedStudents.slice(0, 250);
+    const activeAreaBadge = activeArea
+      ? `<span class="badge badge-neutral" style="border-color:${esc(activeArea.cor_hex)};color:var(--text-primary);margin-left:6px;"><span style="width:7px;height:7px;border-radius:50%;background:${esc(activeArea.cor_hex)};display:inline-block;"></span> ${esc(activeArea.nome)} (Q${activeArea.inicio}–Q${activeArea.fim})</span>`
+      : '';
 
     bodySlot.innerHTML = `
+      ${activeArea ? `
+        <div class="card" style="background:var(--accent-soft);border-color:${esc(activeArea.cor_hex)};padding:10px 14px;margin-bottom:14px;font-size:13px;">
+          🎯 Exibindo indicadores filtrados pela matéria <strong>${esc(activeArea.nome)}</strong> (questões Q${activeArea.inicio} a Q${activeArea.fim}).
+        </div>
+      ` : ''}
+
       <div class="grid grid-5" style="margin-bottom:16px;">
         <div class="kpi-card">
           <span class="kpi-label">Taxa de Participação</span>
@@ -188,7 +258,7 @@ export async function renderDashboardView(container, ctx) {
           <span class="kpi-foot">${presentesTodos.length} pres. / ${ausentes.length} aus.</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Média (Presentes)</span>
+          <span class="kpi-label">${activeArea ? `Média Equiv. (${esc(activeArea.nome)})` : 'Média (Presentes)'}</span>
           <span class="kpi-value">${formatNumber(mediaPresentes)}</span>
           <span class="kpi-foot">Ausentes excluídos da média</span>
         </div>
@@ -209,16 +279,28 @@ export async function renderDashboardView(container, ctx) {
         </div>
       </div>
 
+      ${isMultiArea && areaComparisonBars.length > 0 ? `
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">📊 Desempenho Comparativo por Matéria (% Aproveitamento)</h3>
+              <p class="card-subtitle">Comparação entre as áreas da prova selecionada (${esc(selectedProvaObj?.titulo || '')}).</p>
+            </div>
+          </div>
+          ${renderHorizontalBars(areaComparisonBars)}
+        </div>
+      ` : ''}
+
       <div class="grid grid-2" style="margin-bottom:16px;">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Ranqueamento por ${groupByTurma ? 'Turma' : 'Escola'} (% Aproveitamento)</h3>
+            <h3 class="card-title">Ranqueamento por ${groupByTurma ? 'Turma' : 'Escola'} (% Aproveitamento) ${activeAreaBadge}</h3>
           </div>
           ${renderHorizontalBars(rankingBars)}
         </div>
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Distribuição por Faixas de Desempenho</h3>
+            <h3 class="card-title">Distribuição por Faixas de Desempenho ${activeAreaBadge}</h3>
           </div>
           ${renderProficiencyBands(presentes)}
         </div>
@@ -227,7 +309,7 @@ export async function renderDashboardView(container, ctx) {
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Diagnóstico Pedagógico por Questão e Distratores</h3>
+            <h3 class="card-title">Diagnóstico Pedagógico por Questão e Distratores ${activeAreaBadge}</h3>
             <p class="card-subtitle">Percentual de acerto e contagem de marcações por alternativa para orientar intervenções pedagógicas.</p>
           </div>
         </div>
@@ -297,9 +379,31 @@ export async function renderDashboardView(container, ctx) {
       </div>
     `;
 
-    // Guarda snapshot filtrado atual (respeitando inclusive busca_aluno) para exportação CSV
+    // Guarda snapshot filtrado atual (respeitando inclusive busca_aluno e áreas) para exportação CSV
     bodySlot._filteredRows = sortedStudents;
+    bodySlot._selectedProvaObj = selectedProvaObj;
+    bodySlot._selectedProvaAreas = selectedProvaAreas;
     bodySlot._maps = { escolasMap, turmasMap, provasMap, alunosMap };
+  }
+
+  function updateMateriaOptions() {
+    const wrap = container.querySelector('#dash-materia-wrap');
+    const sel = container.querySelector('#dash-materia');
+    if (!wrap || !sel) return;
+    const prv = filters.prova_id ? provas.find((p) => String(p.prova_id) === String(filters.prova_id)) : null;
+    const areas = prv ? getProvaAreas(prv) : [];
+    if (areas.length > 1) {
+      wrap.style.display = 'flex';
+      if (filters.materia_key !== '' && !areas[Number(filters.materia_key)]) {
+        filters.materia_key = '';
+      }
+      sel.innerHTML = `<option value="">Geral (Todas as matérias)</option>` +
+        areas.map((a, idx) => `<option value="${idx}" ${String(idx) === String(filters.materia_key) ? 'selected' : ''}>${esc(a.nome)} (Q${a.inicio}–Q${a.fim})</option>`).join('');
+    } else {
+      wrap.style.display = 'none';
+      filters.materia_key = '';
+      sel.innerHTML = `<option value="">Geral</option>`;
+    }
   }
 
   function updateProvaOptions() {
@@ -351,6 +455,10 @@ export async function renderDashboardView(container, ctx) {
             ${provas.map((p) => `<option value="${esc(p.prova_id)}" ${p.prova_id === filters.prova_id ? 'selected' : ''}>${esc(p.titulo)} (${esc(getSerieLabel(p.serie))})</option>`).join('')}
           </select>
         </div>
+        <div class="field" id="dash-materia-wrap" style="display:none;">
+          <label>Matéria / Área</label>
+          <select class="select" id="dash-materia"></select>
+        </div>
         ${!isEscola ? `
           <div class="field">
             <label>Zona</label>
@@ -396,12 +504,17 @@ export async function renderDashboardView(container, ctx) {
     `;
 
     updateProvaOptions();
+    updateMateriaOptions();
     updateTurmaOptions();
 
     // Filtros que exigem nova consulta ao servidor
     const bindServerFilter = (id, key) => {
       container.querySelector(id)?.addEventListener('change', async (e) => {
         filters[key] = e.target.value;
+        if (key === 'prova_id') {
+          filters.materia_key = '';
+          updateMateriaOptions();
+        }
         if (key === 'escola_id') updateTurmaOptions();
         await loadResults();
         renderDashboardBody();
@@ -416,6 +529,7 @@ export async function renderDashboardView(container, ctx) {
         filters[key] = e.target.value;
         if (key === 'ano_letivo') {
           const provaReset = updateProvaOptions();
+          updateMateriaOptions();
           updateTurmaOptions();
           if (provaReset) await loadResults();
         } else if (key === 'serie') {
@@ -426,6 +540,7 @@ export async function renderDashboardView(container, ctx) {
     };
     bindLocalFilter('#dash-escopo', 'escopo');
     bindLocalFilter('#dash-ano', 'ano_letivo');
+    bindLocalFilter('#dash-materia', 'materia_key');
     bindLocalFilter('#dash-zona', 'zona');
     bindLocalFilter('#dash-serie', 'serie');
     bindLocalFilter('#dash-turma', 'turma_id');
@@ -446,12 +561,24 @@ export async function renderDashboardView(container, ctx) {
       const rows = slot?._filteredRows || [];
       if (!rows.length) return showToast('Nenhum dado para exportar.', 'warning');
       const { escolasMap, turmasMap, provasMap, alunosMap } = slot._maps;
+      const prvObj = slot._selectedProvaObj || null;
+      const areas = slot._selectedProvaAreas || [];
+      const includeAreaCols = Boolean(prvObj && areas.length > 1);
+
+      const baseHeaders = ['prova', 'escola', 'zona', 'turma', 'aluno', 'situacao_prova', 'origem_correcao', 'acertos', 'erros', 'em_branco', 'anuladas', 'nota', 'aproveitamento_pct'];
+      const areaHeaders = includeAreaCols
+        ? areas.flatMap((a) => {
+            const slug = normalizeName(a.nome).toLowerCase().replace(/\s+/g, '_');
+            return [`${slug}_acertos`, `${slug}_pct`];
+          })
+        : [];
+
       exportToCsv(
         `resultados_semed_${filters.escopo.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`,
-        ['prova', 'escola', 'zona', 'turma', 'aluno', 'situacao_prova', 'origem_correcao', 'acertos', 'erros', 'em_branco', 'anuladas', 'nota', 'aproveitamento_pct'],
+        [...baseHeaders, ...areaHeaders],
         rows.map((r) => {
           const eObj = escolasMap.get(String(r.escola_id));
-          return [
+          const baseCols = [
             provasMap.get(String(r.prova_id))?.titulo || r.prova_id,
             eObj?.nome_escola || r.escola_id,
             eObj?.zona || '',
@@ -466,6 +593,12 @@ export async function renderDashboardView(container, ctx) {
             r.nota,
             r.aproveitamento_pct
           ];
+          if (!includeAreaCols) return baseCols;
+          if (r.situacao_prova !== 'PRESENTE' || r.nota === '' || r.nota === null || r.nota === undefined) {
+            return [...baseCols, ...areas.flatMap(() => ['', ''])];
+          }
+          const perArea = calcularMetricasPorArea(prvObj, r.respostas_lidas_json);
+          return [...baseCols, ...perArea.flatMap((am) => [am.acertos ?? '', am.aproveitamento_pct ?? ''])];
         })
       );
       apiCall('registrarEventoExportacao', { tipo: 'EXPORTAR_CSV', resumo: `Exportou CSV (${rows.length} registros)`, filtros }).catch(() => {});

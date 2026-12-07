@@ -25,7 +25,7 @@ const appRoot = document.getElementById('app-root');
 
 const appState = {
   user: null,
-  catalog: { escolas: [], turmas: [], provas: [], status_turmas: [] },
+  catalog: { escolas: [], turmas: [], materias: [], provas: [], status_turmas: [] },
   route: 'dashboard',
   routeParams: {},
   sidebarCollapsed: localStorage.getItem('semed_sidebar_collapsed') === '1',
@@ -82,6 +82,7 @@ async function refreshBootstrap() {
       appState.catalog = {
         escolas: res.escolas || [],
         turmas: res.turmas || [],
+        materias: res.materias || [],
         provas: res.provas || [],
         status_turmas: res.status_turmas || []
       };
@@ -138,7 +139,7 @@ function handleForceLogout(reason) {
   closeActiveOverlays();
   clearSession();
   appState.user = null;
-  appState.catalog = { escolas: [], turmas: [], provas: [], status_turmas: [] };
+  appState.catalog = { escolas: [], turmas: [], materias: [], provas: [], status_turmas: [] };
   if (reason) showToast(reason, 'warning', 5000);
   renderShell();
 }
@@ -181,7 +182,7 @@ async function requestLogout() {
         closeActiveOverlays();
         clearSession();
         appState.user = null;
-        appState.catalog = { escolas: [], turmas: [], provas: [], status_turmas: [] };
+        appState.catalog = { escolas: [], turmas: [], materias: [], provas: [], status_turmas: [] };
         renderShell();
       });
     }

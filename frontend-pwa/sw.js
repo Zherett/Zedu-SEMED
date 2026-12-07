@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zedu-semed-v2.2.2';
+const CACHE_NAME = 'zedu-semed-v2.3.0';
 const STATIC_ASSETS = [
   './',
   './index.html',

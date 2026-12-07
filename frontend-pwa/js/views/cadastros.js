@@ -12,7 +12,11 @@ import {
   getAlternativesForCount, getSerieLabel
 } from '../config.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
-import { esc, formatDateTime, openModal, safeJsonParse, showToast } from '../utils.js';
+import {
+  MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatDateTime,
+  getProvaAreas, openModal, safeJsonParse, showToast,
+  validateAreasIntervals
+} from '../utils.js';
 
 export async function renderCadastrosView(container, ctx, initialTab = 'provas') {
   const { user } = ctx;
@@ -22,6 +26,7 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
   const availableTabs = isAdm
     ? [
         { id: 'provas', label: '📝 Provas & Gabaritos' },
+        { id: 'materias', label: '📖 Matérias' },
         { id: 'escolas', label: '🏫 Escolas' },
         { id: 'turmas', label: '📚 Turmas' },
         { id: 'usuarios', label: '👥 Usuários' }
@@ -54,6 +59,7 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
 
     const body = container.querySelector('#cadastros-tab-body');
     if (activeTab === 'provas') renderProvasTab(body, ctx, isAdm, render);
+    else if (activeTab === 'materias') renderMateriasTab(body, ctx, isAdm, render);
     else if (activeTab === 'escolas') renderEscolasTab(body, ctx, isAdm, render);
     else if (activeTab === 'turmas') renderTurmasTab(body, ctx, isAdm, render);
     else if (activeTab === 'usuarios') await renderUsuariosTab(body, ctx, isAdm || isSemed, usuariosCache, (u) => { usuariosCache = u; }, render);
@@ -70,7 +76,7 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
       <div class="card-header">
         <div>
           <h3 class="card-title">Provas e Gabaritos</h3>
-          <p class="card-subtitle">Padrão configurado: 4 alternativas (A–D) e 20 questões digitáveis (suporta 1 a 60 e opção 5 alternativas A–E).</p>
+          <p class="card-subtitle">Suporta provas de matéria única ou multidisciplinares com intervalos por matéria (padrão: 4 alt. A–D e 20 questões).</p>
         </div>
         ${canEdit ? `<button class="btn btn-primary" id="btn-nova-prova">+ Nova Prova</button>` : ''}
       </div>
@@ -79,7 +85,7 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Título / Disciplina</th>
+              <th>Título / Matérias</th>
               <th>Série / Ano</th>
               <th>Estrutura</th>
               <th>Nota Máx.</th>
@@ -89,28 +95,39 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
           </thead>
           <tbody>
             ${provas.length === 0 ? `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">Nenhuma prova cadastrada.</td></tr>` : ''}
-            ${provas.map((p) => `
-              <tr>
-                <td>
-                  <strong>${esc(p.titulo)}</strong>
-                  <div style="font-size:12px;color:var(--text-secondary);">${esc(p.disciplina)} • ${esc(p.etapa || '')}</div>
-                </td>
-                <td>${esc(getSerieLabel(p.serie))}<div style="font-size:12px;color:var(--text-secondary);">${esc(p.ano_letivo)}</div></td>
-                <td class="tabular-nums">
-                  <span class="badge badge-accent">${p.total_questoes}Q</span>
-                  <span class="badge badge-neutral">${p.alternativas_qtd === 5 ? '5 alt (A–E)' : '4 alt (A–D)'}</span>
-                  <div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Layout ${esc(p.layout_cartao_id)}</div>
-                </td>
-                <td class="tabular-nums">${esc(p.nota_maxima)}</td>
-                <td><span class="badge ${p.status === 'EM_CORRECAO' ? 'badge-success' : (p.status === 'ENCERRADA' ? 'badge-neutral' : 'badge-warning')}">${esc(PROVA_STATUS_LABELS[p.status] || p.status)}</span></td>
-                <td>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">🖨️ Cartão A4</button>
-                    ${canEdit ? `<button class="btn btn-sm" data-edit-prova="${esc(p.prova_id)}">Editar</button>` : ''}
-                  </div>
-                </td>
-              </tr>
-            `).join('')}
+            ${provas.map((p) => {
+              const areas = getProvaAreas(p);
+              return `
+                <tr>
+                  <td>
+                    <strong>${esc(p.titulo)}</strong>
+                    <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">${esc(p.etapa || '')}</div>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px;">
+                      ${areas.map((a) => `
+                        <span class="badge badge-neutral" style="border-color:${esc(a.cor_hex)};color:var(--text-primary);font-size:11px;">
+                          <span style="width:7px;height:7px;border-radius:50%;background:${esc(a.cor_hex)};display:inline-block;"></span>
+                          ${esc(a.nome)}${areas.length > 1 ? ` (Q${a.inicio}–Q${a.fim})` : ''}
+                        </span>
+                      `).join('')}
+                    </div>
+                  </td>
+                  <td>${esc(getSerieLabel(p.serie))}<div style="font-size:12px;color:var(--text-secondary);">${esc(p.ano_letivo)}</div></td>
+                  <td class="tabular-nums">
+                    <span class="badge badge-accent">${p.total_questoes}Q</span>
+                    <span class="badge badge-neutral">${p.alternativas_qtd === 5 ? '5 alt (A–E)' : '4 alt (A–D)'}</span>
+                    <div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Layout ${esc(p.layout_cartao_id)}</div>
+                  </td>
+                  <td class="tabular-nums">${esc(p.nota_maxima)}</td>
+                  <td><span class="badge ${p.status === 'EM_CORRECAO' ? 'badge-success' : (p.status === 'ENCERRADA' ? 'badge-neutral' : 'badge-warning')}">${esc(PROVA_STATUS_LABELS[p.status] || p.status)}</span></td>
+                  <td>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">🖨️ Cartão A4</button>
+                      ${canEdit ? `<button class="btn btn-sm" data-edit-prova="${esc(p.prova_id)}">Editar</button>` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -132,11 +149,157 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
   });
 }
 
+function renderMateriasTab(body, ctx, canEdit, rerender) {
+  const materias = ctx.catalog.materias || [];
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Matérias / Áreas de Conhecimento</h3>
+          <p class="card-subtitle">Base padrão: Português e Matemática. Cadastre outras matérias (Arte, Educação Física, Ciências, etc.) para usar em provas multidisciplinares.</p>
+        </div>
+        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-materia">+ Nova Matéria</button>` : ''}
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Cor</th><th>Nome da Matéria</th><th>Status</th>${canEdit ? '<th>Ação</th>' : ''}</tr>
+          </thead>
+          <tbody>
+            ${materias.length === 0 ? `<tr><td colspan="${canEdit ? 4 : 3}" style="text-align:center;color:var(--text-secondary);">Nenhuma matéria cadastrada.</td></tr>` : ''}
+            ${materias.map((m) => `
+              <tr>
+                <td style="width:52px;">
+                  <span style="display:inline-block;width:22px;height:22px;border-radius:6px;background:${esc(m.cor_hex || '#3B82F6')};border:1px solid var(--border-strong);"></span>
+                </td>
+                <td><strong>${esc(m.nome)}</strong><div style="font-size:11px;color:var(--text-secondary);">${esc(m.materia_id)}</div></td>
+                <td><span class="badge ${m.ativa === false || m.ativa === 'false' ? 'badge-danger' : 'badge-success'}">${m.ativa === false || m.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
+                ${canEdit ? `<td><button class="btn btn-sm" data-edit-mat="${esc(m.materia_id)}">Editar</button></td>` : ''}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  body.querySelector('#btn-nova-materia')?.addEventListener('click', () => openMateriaModal(null, ctx, rerender));
+  body.querySelectorAll('[data-edit-mat]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const m = materias.find((x) => x.materia_id === b.dataset.editMat);
+      if (m) openMateriaModal(m, ctx, rerender);
+    });
+  });
+}
+
+function openMateriaModal(materia, ctx, rerender) {
+  let selectedColor = materia?.cor_hex || MATERIA_CORES_PADRAO[(ctx.catalog.materias || []).length % MATERIA_CORES_PADRAO.length];
+  openModal({
+    title: materia ? `Editar Matéria — ${materia.nome}` : 'Nova Matéria',
+    bodyHtml: `
+      <form id="materia-form" class="grid" style="gap:12px;">
+        <div class="field">
+          <label>Nome da Matéria *</label>
+          <input class="input" name="nome" value="${esc(materia?.nome || '')}" placeholder="Ex.: Arte, Educação Física, Ciências" minlength="2" maxlength="60" required />
+        </div>
+        <div class="field">
+          <label>Cor de Identificação</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;" id="mat-color-picks">
+            ${MATERIA_CORES_PADRAO.map((c) => `
+              <button type="button" data-cor="${c}" style="width:30px;height:30px;border-radius:8px;background:${c};border:3px solid ${selectedColor.toUpperCase() === c ? '#FFFFFF' : 'transparent'};cursor:pointer;" title="${c}"></button>
+            `).join('')}
+            <input type="color" id="mat-cor-custom" value="${esc(selectedColor)}" style="width:36px;height:30px;padding:0;border:1px solid var(--border);border-radius:6px;background:transparent;cursor:pointer;" title="Cor personalizada" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Situação</label>
+          <select class="select" name="ativa">
+            <option value="true" ${materia?.ativa !== false && materia?.ativa !== 'false' ? 'selected' : ''}>Ativa</option>
+            <option value="false" ${materia?.ativa === false || materia?.ativa === 'false' ? 'selected' : ''}>Inativa</option>
+          </select>
+        </div>
+      </form>
+    `,
+    footerHtml: `<button class="btn" id="cancel-mat">Cancelar</button><button class="btn btn-primary" id="save-mat">Salvar Matéria</button>`,
+    onMount: (root, close) => {
+      const customInp = root.querySelector('#mat-cor-custom');
+      const syncSwatches = () => {
+        root.querySelectorAll('[data-cor]').forEach((b) => {
+          b.style.borderColor = b.dataset.cor.toUpperCase() === selectedColor.toUpperCase() ? '#FFFFFF' : 'transparent';
+        });
+        customInp.value = selectedColor;
+      };
+      root.querySelectorAll('[data-cor]').forEach((b) => {
+        b.addEventListener('click', () => {
+          selectedColor = b.dataset.cor;
+          syncSwatches();
+        });
+      });
+      customInp.addEventListener('input', () => {
+        selectedColor = customInp.value.toUpperCase();
+        syncSwatches();
+      });
+
+      root.querySelector('#cancel-mat').addEventListener('click', close);
+      root.querySelector('#save-mat').addEventListener('click', async () => {
+        const f = root.querySelector('#materia-form');
+        if (!f.reportValidity()) return;
+        const btn = root.querySelector('#save-mat');
+        btn.disabled = true;
+        btn.textContent = 'Salvando...';
+        try {
+          await apiCall('salvarMateria', {
+            materia_id: materia?.materia_id || '',
+            nome: f.nome.value.trim(),
+            cor_hex: selectedColor,
+            ativa: f.ativa.value === 'true'
+          });
+          await ctx.refreshBootstrap();
+          showToast('Matéria salva com sucesso!', 'success');
+          close();
+          rerender();
+        } catch (err) {
+          showToast(err.message, 'danger');
+          btn.disabled = false;
+          btn.textContent = 'Salvar Matéria';
+        }
+      });
+    }
+  });
+}
+
 function openProvaModal(prova, ctx, rerender) {
   const isEdit = Boolean(prova);
   let totalQuestoes = isEdit ? Number(prova.total_questoes) : APP_CONFIG.PROVA_DEFAULTS.TOTAL_QUESTOES; // padrão 20
   let alternativasQtd = isEdit ? Number(prova.alternativas_qtd) : APP_CONFIG.PROVA_DEFAULTS.ALTERNATIVAS_QTD; // padrão 4 (A-D)
   const existingGab = isEdit ? safeJsonParse(prova.gabarito_json, []) : [];
+
+  const isAtiva = (m) => m && m.ativa !== false && m.ativa !== 'false';
+  const getCatalogMaterias = () => {
+    const raw = ctx.catalog.materias || [];
+    if (raw.length > 0) return raw;
+    return [
+      { materia_id: 'MAT_PORTUGUES', nome: 'Português', cor_hex: '#3B82F6', ativa: true },
+      { materia_id: 'MAT_MATEMATICA', nome: 'Matemática', cor_hex: '#22C55E', ativa: true }
+    ];
+  };
+
+  // Estado inicial das áreas/matérias selecionadas nesta prova
+  let selectedAreas = isEdit
+    ? getProvaAreas(prova).map((a) => ({ ...a }))
+    : (() => {
+        const ativos = getCatalogMaterias().filter(isAtiva);
+        const first = ativos[0] || { materia_id: 'MAT_PORTUGUES', nome: 'Português', cor_hex: '#3B82F6' };
+        return [{
+          materia_id: String(first.materia_id || ''),
+          nome: String(first.nome),
+          cor_hex: String(first.cor_hex || '#3B82F6'),
+          inicio: 1,
+          fim: totalQuestoes
+        }];
+      })();
+
+  let showQuickAddMateria = false;
 
   const gabaritoState = [];
   const syncGabaritoLength = (newLen, newAlt) => {
@@ -168,10 +331,6 @@ function openProvaModal(prova, ctx, rerender) {
           <div class="field">
             <label>Título da Prova *</label>
             <input class="input" name="titulo" value="${esc(prova?.titulo || '')}" placeholder="Ex.: Avaliação Diagnóstica 1º Bim" required />
-          </div>
-          <div class="field">
-            <label>Disciplina *</label>
-            <input class="input" name="disciplina" value="${esc(prova?.disciplina || '')}" placeholder="Ex.: Língua Portuguesa" required />
           </div>
           <div class="field">
             <label>Série *</label>
@@ -213,12 +372,14 @@ function openProvaModal(prova, ctx, rerender) {
           </div>
         </div>
 
+        <div style="border-top:1px solid var(--border);padding-top:12px;" id="prova-areas-section"></div>
+
         <div style="border-top:1px solid var(--border);padding-top:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
             <strong style="font-size:13.5px;">Gabarito Oficial (clique na letra correta ou marque "Anul. Banca")</strong>
             <span class="badge badge-accent" id="prova-gab-count">${totalQuestoes} questões</span>
           </div>
-          <div id="prova-gab-editor" style="max-height:280px;overflow-y:auto;display:grid;gap:6px;padding-right:4px;"></div>
+          <div id="prova-gab-editor" style="max-height:260px;overflow-y:auto;display:grid;gap:6px;padding-right:4px;"></div>
         </div>
       </form>
     `,
@@ -227,28 +388,54 @@ function openProvaModal(prova, ctx, rerender) {
       <button class="btn btn-primary" id="btn-save-prova">Salvar Prova</button>
     `,
     onMount: (root, close) => {
+      const areasSlot = root.querySelector('#prova-areas-section');
       const editor = root.querySelector('#prova-gab-editor');
       const altSel = root.querySelector('#prova-alt-select');
       const qtdInp = root.querySelector('#prova-qtd-input');
       const countBadge = root.querySelector('#prova-gab-count');
+      const saveBtn = root.querySelector('#btn-save-prova');
+
+      const isSameArea = (a, b) =>
+        (a.materia_id && b.materia_id && String(a.materia_id) === String(b.materia_id)) ||
+        String(a.nome || '').trim().toLowerCase() === String(b.nome || '').trim().toLowerCase();
+
+      const getNormalizedAreasForValidation = () => {
+        if (selectedAreas.length === 1) {
+          return [{ ...selectedAreas[0], inicio: 1, fim: totalQuestoes }];
+        }
+        return selectedAreas;
+      };
 
       const renderGabRows = () => {
         const letters = getAlternativesForCount(alternativasQtd);
+        const validation = validateAreasIntervals(getNormalizedAreasForValidation(), totalQuestoes);
         countBadge.textContent = `${totalQuestoes} questões • ${letters.join('/')}`;
-        editor.innerHTML = gabaritoState.map((g, idx) => `
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated);">
-            <strong class="tabular-nums" style="min-width:34px;">Q${String(g.numero).padStart(2, '0')}</strong>
-            <div style="display:flex;gap:5px;">
-              ${letters.map((l) => `
-                <button type="button" class="btn btn-sm ${!g.anulada_banca && g.resposta === l ? 'btn-primary' : ''}"
-                  style="min-width:34px;min-height:32px;padding:0;" data-q="${idx}" data-letter="${l}">${l}</button>
-              `).join('')}
+        editor.innerHTML = gabaritoState.map((g, idx) => {
+          const owners = validation.ownerByQ.get(g.numero) || [];
+          const areaTag = owners.length === 1
+            ? `<span class="badge badge-neutral" style="border-color:${esc(owners[0].cor_hex)};color:var(--text-primary);font-size:10.5px;padding:2px 7px;">
+                <span style="width:6px;height:6px;border-radius:50%;background:${esc(owners[0].cor_hex)};display:inline-block;"></span>
+                ${esc(owners[0].nome)}
+               </span>`
+            : owners.length > 1
+              ? `<span class="badge badge-danger" style="font-size:10.5px;padding:2px 7px;">Conflito!</span>`
+              : `<span class="badge badge-warning" style="font-size:10.5px;padding:2px 7px;">Sem matéria</span>`;
+          return `
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated);">
+              <strong class="tabular-nums" style="min-width:34px;">Q${String(g.numero).padStart(2, '0')}</strong>
+              ${selectedAreas.length > 1 ? areaTag : ''}
+              <div style="display:flex;gap:5px;">
+                ${letters.map((l) => `
+                  <button type="button" class="btn btn-sm ${!g.anulada_banca && g.resposta === l ? 'btn-primary' : ''}"
+                    style="min-width:34px;min-height:32px;padding:0;" data-q="${idx}" data-letter="${l}">${l}</button>
+                `).join('')}
+              </div>
+              <label style="margin-left:auto;font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;">
+                <input type="checkbox" data-anul="${idx}" ${g.anulada_banca ? 'checked' : ''} /> Anul. Banca
+              </label>
             </div>
-            <label style="margin-left:auto;font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;">
-              <input type="checkbox" data-anul="${idx}" ${g.anulada_banca ? 'checked' : ''} /> Anul. Banca
-            </label>
-          </div>
-        `).join('');
+          `;
+        }).join('');
 
         editor.querySelectorAll('[data-letter]').forEach((b) => {
           b.addEventListener('click', () => {
@@ -267,6 +454,237 @@ function openProvaModal(prova, ctx, rerender) {
         });
       };
 
+      const renderAreasSection = () => {
+        const allMats = getCatalogMaterias();
+        const availableMats = allMats.filter((m) => isAtiva(m) || selectedAreas.some((a) => isSameArea(a, m)));
+        // Inclui matérias legadas que estejam na prova mas não no catálogo
+        selectedAreas.forEach((a) => {
+          if (!availableMats.some((m) => isSameArea(m, a))) {
+            availableMats.push({ materia_id: a.materia_id, nome: a.nome, cor_hex: a.cor_hex, ativa: true });
+          }
+        });
+
+        const normAreas = getNormalizedAreasForValidation();
+        const validation = validateAreasIntervals(normAreas, totalQuestoes);
+
+        const buildStripHtml = (valObj) => (selectedAreas.length >= 2
+          ? `
+            <div style="margin-top:8px;">
+              <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px;">Mapa visual de cobertura (Q01 a Q${String(totalQuestoes).padStart(2, '0')}):</div>
+              <div style="display:flex;flex-wrap:wrap;gap:3px;">
+                ${Array.from({ length: totalQuestoes }, (_, i) => {
+                  const q = i + 1;
+                  const owners = valObj.ownerByQ.get(q) || [];
+                  if (owners.length === 1) {
+                    return `<span title="Q${q}: ${esc(owners[0].nome)}" class="tabular-nums" style="min-width:24px;text-align:center;font-size:10.5px;font-weight:700;padding:2px 4px;border-radius:5px;background:${esc(owners[0].cor_hex)};color:#fff;">${q}</span>`;
+                  }
+                  if (owners.length > 1) {
+                    return `<span title="CONFLITO em Q${q}: ${esc(owners.map((o) => o.nome).join(' + '))}" class="tabular-nums" style="min-width:24px;text-align:center;font-size:10.5px;font-weight:800;padding:2px 4px;border-radius:5px;background:var(--danger);color:#fff;outline:2px solid #fff;">!${q}</span>`;
+                  }
+                  return `<span title="Q${q} sem matéria" class="tabular-nums" style="min-width:24px;text-align:center;font-size:10.5px;font-weight:700;padding:2px 4px;border-radius:5px;border:1px dashed var(--warning);color:var(--warning);">${q}</span>`;
+                }).join('')}
+              </div>
+            </div>
+          `
+          : '');
+
+        const buildErrorHtml = (valObj) => (!valObj.valid
+          ? `
+            <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--danger-soft);border:1px solid var(--danger);font-size:12.5px;color:var(--danger);font-weight:600;">
+              ${valObj.errors.map((e) => `<div>⚠️ ${esc(e)}</div>`).join('')}
+            </div>
+          `
+          : '');
+
+        areasSlot.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13.5px;">Matérias / Áreas da Prova *</strong>
+            <button type="button" class="btn btn-sm" id="btn-toggle-quick-mat">${showQuickAddMateria ? 'Fechar' : '+ Nova Matéria'}</button>
+          </div>
+
+          ${showQuickAddMateria ? `
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:10px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--accent);margin-bottom:10px;">
+              <div class="field" style="flex:1;min-width:160px;">
+                <label>Nome da Nova Matéria</label>
+                <input class="input" id="quick-mat-nome" placeholder="Ex.: Arte, Educação Física" style="min-height:36px;" />
+              </div>
+              <div class="field" style="width:54px;">
+                <label>Cor</label>
+                <input type="color" id="quick-mat-cor" value="${MATERIA_CORES_PADRAO[allMats.length % MATERIA_CORES_PADRAO.length]}" style="width:100%;height:36px;padding:2px;border:1px solid var(--border);border-radius:6px;background:transparent;" />
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-save-quick-mat">Adicionar</button>
+            </div>
+          ` : ''}
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            ${availableMats.map((m, idx) => {
+              const checked = selectedAreas.some((a) => isSameArea(a, m));
+              return `
+                <button type="button" class="btn btn-sm" data-toggle-mat="${idx}"
+                  style="${checked ? `background:${esc(m.cor_hex || '#3B82F6')};border-color:${esc(m.cor_hex || '#3B82F6')};color:#fff;` : ''}">
+                  <span style="width:8px;height:8px;border-radius:50%;background:${checked ? '#fff' : esc(m.cor_hex || '#3B82F6')};display:inline-block;"></span>
+                  ${esc(m.nome)}${checked ? ' ✓' : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          ${selectedAreas.length === 1 ? `
+            <div style="font-size:12.5px;color:var(--text-secondary);padding:8px 10px;border-radius:8px;background:var(--bg-elevated);border:1px solid var(--border);">
+              Prova de matéria única: todas as questões (<strong>Q01 a Q${String(totalQuestoes).padStart(2, '0')}</strong>) pertencem a <strong>${esc(selectedAreas[0].nome)}</strong>. Marque 2 ou mais matérias acima para configurar intervalos.
+            </div>
+          ` : ''}
+
+          ${selectedAreas.length >= 2 ? `
+            <div id="areas-interval-box" style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid ${validation.valid ? 'var(--border-strong)' : 'var(--danger)'};">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <span style="font-size:12.5px;font-weight:700;">Intervalos de Questões (${selectedAreas.length} matérias • Total: ${totalQuestoes}Q)</span>
+                <button type="button" class="btn btn-sm" id="btn-auto-split-areas">⚡ Dividir igualmente</button>
+              </div>
+              <div style="display:grid;gap:8px;">
+                ${selectedAreas.map((a, idx) => {
+                  const qtdArea = (Number.isInteger(Number(a.inicio)) && Number.isInteger(Number(a.fim)) && Number(a.fim) >= Number(a.inicio))
+                    ? (Number(a.fim) - Number(a.inicio) + 1)
+                    : 0;
+                  return `
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border);">
+                      <span style="width:10px;height:10px;border-radius:50%;background:${esc(a.cor_hex)};flex-shrink:0;"></span>
+                      <strong style="min-width:130px;flex:1;font-size:13px;">${esc(a.nome)}</strong>
+                      <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:5px;">
+                        De Q
+                        <input type="number" class="input tabular-nums" data-area-ini="${idx}" min="1" max="${totalQuestoes}" value="${esc(a.inicio)}" style="width:74px;min-height:34px;padding:4px 8px;" />
+                      </label>
+                      <label style="font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:5px;">
+                        até Q
+                        <input type="number" class="input tabular-nums" data-area-fim="${idx}" min="1" max="${totalQuestoes}" value="${esc(a.fim)}" style="width:74px;min-height:34px;padding:4px 8px;" />
+                      </label>
+                      <span class="badge badge-neutral tabular-nums" data-area-qtd="${idx}" style="min-width:54px;justify-content:center;">${qtdArea}Q</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              <div id="areas-strip-slot">${buildStripHtml(validation)}</div>
+            </div>
+          ` : ''}
+
+          <div id="areas-error-slot">${buildErrorHtml(validation)}</div>
+        `;
+
+        const refreshIntervalValidationUI = () => {
+          const liveValidation = validateAreasIntervals(getNormalizedAreasForValidation(), totalQuestoes);
+          saveBtn.disabled = !liveValidation.valid;
+          const box = areasSlot.querySelector('#areas-interval-box');
+          if (box) box.style.borderColor = liveValidation.valid ? 'var(--border-strong)' : 'var(--danger)';
+          const stripSlot = areasSlot.querySelector('#areas-strip-slot');
+          if (stripSlot) stripSlot.innerHTML = buildStripHtml(liveValidation);
+          const errSlot = areasSlot.querySelector('#areas-error-slot');
+          if (errSlot) errSlot.innerHTML = buildErrorHtml(liveValidation);
+          selectedAreas.forEach((a, idx) => {
+            const badge = areasSlot.querySelector(`[data-area-qtd="${idx}"]`);
+            if (badge) {
+              const ini = Number(a.inicio);
+              const fim = Number(a.fim);
+              const qCount = (Number.isInteger(ini) && Number.isInteger(fim) && fim >= ini) ? (fim - ini + 1) : 0;
+              badge.textContent = `${qCount}Q`;
+            }
+          });
+          renderGabRows();
+        };
+
+        saveBtn.disabled = !validation.valid;
+
+        areasSlot.querySelector('#btn-toggle-quick-mat')?.addEventListener('click', () => {
+          showQuickAddMateria = !showQuickAddMateria;
+          renderAreasSection();
+        });
+
+        areasSlot.querySelector('#btn-save-quick-mat')?.addEventListener('click', async () => {
+          const nomeInp = areasSlot.querySelector('#quick-mat-nome');
+          const corInp = areasSlot.querySelector('#quick-mat-cor');
+          const nome = (nomeInp?.value || '').trim();
+          if (nome.length < 2) return showToast('Informe pelo menos 2 caracteres para a matéria.', 'warning');
+          const qBtn = areasSlot.querySelector('#btn-save-quick-mat');
+          qBtn.disabled = true;
+          qBtn.textContent = 'Salvando...';
+          try {
+            const res = await apiCall('salvarMateria', {
+              nome,
+              cor_hex: (corInp?.value || '#A855F7').toUpperCase(),
+              ativa: true
+            });
+            await ctx.refreshBootstrap();
+            const nova = res.materia;
+            if (nova && !selectedAreas.some((a) => isSameArea(a, nova))) {
+              selectedAreas.push({
+                materia_id: nova.materia_id,
+                nome: nova.nome,
+                cor_hex: nova.cor_hex,
+                inicio: 1,
+                fim: totalQuestoes
+              });
+              selectedAreas = autoDistributeAreas(selectedAreas, totalQuestoes);
+            }
+            showQuickAddMateria = false;
+            showToast(`Matéria "${nova.nome}" cadastrada e adicionada à prova!`, 'success');
+            renderAreasSection();
+            renderGabRows();
+          } catch (err) {
+            showToast(err.message, 'danger');
+            qBtn.disabled = false;
+            qBtn.textContent = 'Adicionar';
+          }
+        });
+
+        areasSlot.querySelectorAll('[data-toggle-mat]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const m = availableMats[Number(b.dataset.toggleMat)];
+            if (!m) return;
+            const existsIdx = selectedAreas.findIndex((a) => isSameArea(a, m));
+            if (existsIdx >= 0) {
+              selectedAreas.splice(existsIdx, 1);
+            } else {
+              selectedAreas.push({
+                materia_id: String(m.materia_id || ''),
+                nome: String(m.nome),
+                cor_hex: String(m.cor_hex || '#3B82F6'),
+                inicio: 1,
+                fim: totalQuestoes
+              });
+            }
+            if (selectedAreas.length > 0) {
+              selectedAreas = autoDistributeAreas(selectedAreas, totalQuestoes);
+            }
+            renderAreasSection();
+            renderGabRows();
+          });
+        });
+
+        areasSlot.querySelector('#btn-auto-split-areas')?.addEventListener('click', () => {
+          selectedAreas = autoDistributeAreas(selectedAreas, totalQuestoes);
+          renderAreasSection();
+          renderGabRows();
+        });
+
+        areasSlot.querySelectorAll('[data-area-ini]').forEach((inp) => {
+          const onUpdate = () => {
+            const idx = Number(inp.dataset.areaIni);
+            selectedAreas[idx].inicio = inp.value === '' ? NaN : Number(inp.value);
+            refreshIntervalValidationUI();
+          };
+          inp.addEventListener('input', onUpdate);
+          inp.addEventListener('change', onUpdate);
+        });
+        areasSlot.querySelectorAll('[data-area-fim]').forEach((inp) => {
+          const onUpdate = () => {
+            const idx = Number(inp.dataset.areaFim);
+            selectedAreas[idx].fim = inp.value === '' ? NaN : Number(inp.value);
+            refreshIntervalValidationUI();
+          };
+          inp.addEventListener('input', onUpdate);
+          inp.addEventListener('change', onUpdate);
+        });
+      };
+
       altSel.addEventListener('change', () => {
         alternativasQtd = Number(altSel.value);
         syncGabaritoLength(totalQuestoes, alternativasQtd);
@@ -279,7 +697,12 @@ function openProvaModal(prova, ctx, rerender) {
         const v = Math.min(Math.max(Math.floor(rawNum), 1), 60);
         if (v !== totalQuestoes) {
           totalQuestoes = v;
+          if (selectedAreas.length === 1) {
+            selectedAreas[0].inicio = 1;
+            selectedAreas[0].fim = totalQuestoes;
+          }
           syncGabaritoLength(totalQuestoes, alternativasQtd);
+          renderAreasSection();
           renderGabRows();
         }
       };
@@ -289,25 +712,48 @@ function openProvaModal(prova, ctx, rerender) {
         const v = Math.min(Math.max(Math.floor(Number(qtdInp.value || 20)), 1), 60);
         qtdInp.value = v;
         totalQuestoes = v;
+        if (selectedAreas.length === 1) {
+          selectedAreas[0].inicio = 1;
+          selectedAreas[0].fim = totalQuestoes;
+        }
         syncGabaritoLength(totalQuestoes, alternativasQtd);
+        renderAreasSection();
         renderGabRows();
       });
 
+      renderAreasSection();
       renderGabRows();
 
       root.querySelector('#btn-cancel-prova').addEventListener('click', close);
-      root.querySelector('#btn-save-prova').addEventListener('click', async () => {
+      saveBtn.addEventListener('click', async () => {
         const form = root.querySelector('#prova-form');
         handleQtdSync();
         if (!form.reportValidity()) return;
-        const saveBtn = root.querySelector('#btn-save-prova');
+
+        // Lê valores mais recentes dos inputs de intervalo caso o usuário não tenha tirado foco
+        areasSlot.querySelectorAll('[data-area-ini]').forEach((inp) => {
+          selectedAreas[Number(inp.dataset.areaIni)].inicio = Number(inp.value);
+        });
+        areasSlot.querySelectorAll('[data-area-fim]').forEach((inp) => {
+          selectedAreas[Number(inp.dataset.areaFim)].fim = Number(inp.value);
+        });
+
+        const finalAreas = getNormalizedAreasForValidation();
+        const check = validateAreasIntervals(finalAreas, totalQuestoes);
+        if (!check.valid) {
+          renderAreasSection();
+          showToast(check.errors[0], 'danger', 5000);
+          return;
+        }
+
         saveBtn.disabled = true;
         saveBtn.textContent = 'Salvando...';
         try {
           const res = await apiCall('salvarProva', {
             prova_id: prova?.prova_id || '',
             titulo: form.titulo.value.trim(),
-            disciplina: form.disciplina.value.trim(),
+            disciplina: finalAreas.map((a) => a.nome).join(', '),
+            areas: finalAreas,
             serie: form.serie.value,
             ano_letivo: Number(form.ano_letivo.value),
             etapa: form.etapa.value.trim(),

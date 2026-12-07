@@ -10,7 +10,7 @@ export function renderHorizontalBars(items, { valueSuffix = '%', maxVal = 100 } 
   }
   return items.map((it) => {
     const pct = Math.min(100, Math.max(0, (Number(it.value || 0) / maxVal) * 100));
-    const color = pct >= 70 ? 'var(--success)' : (pct >= 50 ? 'var(--accent)' : (pct >= 35 ? 'var(--warning)' : 'var(--danger)'));
+    const color = it.color || (pct >= 70 ? 'var(--success)' : (pct >= 50 ? 'var(--accent)' : (pct >= 35 ? 'var(--warning)' : 'var(--danger)')));
     return `
       <div class="bar-row">
         <div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;" title="${esc(it.label)}">
@@ -18,7 +18,7 @@ export function renderHorizontalBars(items, { valueSuffix = '%', maxVal = 100 } 
           ${it.sub ? `<div style="font-size:11px;color:var(--text-secondary);font-weight:400;">${esc(it.sub)}</div>` : ''}
         </div>
         <div class="bar-track">
-          <div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${color};"></div>
+          <div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${esc(color)};"></div>
         </div>
         <div class="tabular-nums" style="text-align:right;font-weight:800;">
           ${formatNumber(it.value, 1)}${esc(valueSuffix)}
@@ -90,11 +90,17 @@ export function renderQuestionDiagnostics(questionStats) {
           .map(([k, v]) => `${k}:${v}`)
           .join(' • ');
         return `
-          <div style="padding:10px;border-radius:10px;background:var(--bg-elevated);border:1px solid ${borderColor};">
+          <div style="padding:10px;border-radius:10px;background:var(--bg-elevated);border:1px solid ${borderColor};${q.areaCor ? `border-top:3px solid ${esc(q.areaCor)};` : ''}">
             <div style="display:flex;justify-content:space-between;align-items:center;">
               <strong class="tabular-nums">Q${String(q.numero).padStart(2, '0')}</strong>
               <span class="badge badge-neutral">Gab: ${esc(q.correta)}</span>
             </div>
+            ${q.areaNome ? `
+              <div style="font-size:10.5px;color:var(--text-secondary);display:flex;align-items:center;gap:4px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                <span style="width:6px;height:6px;border-radius:50%;background:${esc(q.areaCor || '#3B82F6')};flex-shrink:0;"></span>
+                ${esc(q.areaNome)}
+              </div>
+            ` : ''}
             <div class="tabular-nums" style="font-size:20px;font-weight:800;margin:4px 0;color:${borderColor};">
               ${pct.toFixed(1)}%
             </div>

@@ -6,8 +6,8 @@
 import { apiCall } from '../api.js';
 import { PERFIS, getSerieLabel } from '../config.js';
 import {
-  badgeForColeta, badgeForOficial, badgeForValidation,
-  esc, formatNumber, openModal, safeJsonParse, showToast
+  badgeForColeta, badgeForOficial, badgeForValidation, calcularMetricasPorArea,
+  esc, formatNumber, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
 } from '../utils.js';
 
 export async function renderValidacaoView(container, ctx) {
@@ -178,8 +178,13 @@ export async function renderValidacaoView(container, ctx) {
           const rec = activeGroup.itens.find((x) => x.registro_id === b.dataset.inspectRes);
           if (!rec) return;
           const aluno = alunosMap.get(String(rec.aluno_id));
+          const prvObj = provasMap.get(String(rec.prova_id));
+          const areas = prvObj ? getProvaAreas(prvObj) : [];
           const list = safeJsonParse(rec.respostas_lidas_json, []);
           const isMasked = rec.situacao_prova === 'PRESENTE' && (rec.nota === '' || rec.nota === null || rec.nota === undefined);
+          const areaMetrics = (!isMasked && prvObj && areas.length > 1 && list.length > 0)
+            ? calcularMetricasPorArea(prvObj, list)
+            : [];
           openModal({
             title: `Respostas — ${aluno?.nome_completo || rec.aluno_id}`,
             bodyHtml: list.length === 0
@@ -190,15 +195,27 @@ export async function renderValidacaoView(container, ctx) {
                     ? `<span class="badge badge-warning">🔒 Gabarito sigiloso (prova em aplicação)</span> • Em Branco: <strong>${esc(rec.em_branco)}</strong> • Anuladas: <strong>${esc(rec.anuladas)}</strong>`
                     : `Acertos: <strong>${esc(rec.acertos)}</strong> • Erros: <strong>${esc(rec.erros)}</strong> • Em Branco: <strong>${esc(rec.em_branco)}</strong> • Anuladas: <strong>${esc(rec.anuladas)}</strong> • Nota: <strong>${formatNumber(rec.nota)}</strong> (${formatNumber(rec.aproveitamento_pct, 1)}%)`}
                 </div>
+                ${areaMetrics.length > 1 ? `
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                    ${areaMetrics.map((am) => `
+                      <span class="badge badge-neutral tabular-nums" style="border-color:${esc(am.cor_hex)};color:var(--text-primary);padding:4px 10px;">
+                        <span style="width:7px;height:7px;border-radius:50%;background:${esc(am.cor_hex)};display:inline-block;"></span>
+                        ${esc(am.nome)}: <strong>${am.acertos}/${am.total_questoes}</strong> (${formatNumber(am.aproveitamento_pct, 1)}%)
+                      </span>
+                    `).join('')}
+                  </div>
+                ` : ''}
                 <div class="review-grid">
                   ${list.map((q) => {
+                    const qArea = areas.length > 1 ? getAreaForQuestion(areas, q.numero) : null;
                     const cls = q.marcada === 'BRANCO' ? 'blank' : (q.marcada === 'ANULADA' ? 'err' : (q.acertou === true ? 'ok' : (q.acertou === false ? 'err' : 'blank')));
                     return `
-                      <div class="review-chip ${cls}" style="cursor:default;">
+                      <div class="review-chip ${cls}" style="cursor:default;${qArea ? `border-top:3px solid ${esc(qArea.cor_hex)};` : ''}">
                         <div style="display:flex;justify-content:space-between;width:100%;">
                           <strong class="tabular-nums">Q${String(q.numero).padStart(2, '0')}</strong>
                           <span>${q.acertou === true ? '✓' : (q.acertou === false ? '✗' : '')}</span>
                         </div>
+                        ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(qArea.nome)}</div>` : ''}
                         <div style="font-weight:800;">${esc(q.marcada)}</div>
                         <div style="font-size:11px;color:var(--text-secondary);">Gab: ${esc(q.correta)}</div>
                       </div>

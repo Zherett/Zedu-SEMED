@@ -7,10 +7,14 @@
 
 import { buildTemplateGeometry } from './omr/templates.js';
 import { getSerieLabel } from './config.js';
-import { esc } from './utils.js';
+import { esc, getProvaAreas } from './utils.js';
 
 export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '', alunoNome = '' } = {}) {
   const geom = buildTemplateGeometry(prova.total_questoes, prova.alternativas_qtd);
+  const areas = getProvaAreas(prova);
+  const areasLegend = areas.length > 1
+    ? areas.map((a) => `Q${String(a.inicio).padStart(2, '0')}–Q${String(a.fim).padStart(2, '0')} ${a.nome}`).join(' • ')
+    : '';
 
   // Dimensões da folha A4 em mm (210 x 297) e caixa fiducial (182 x 262 mm)
   const pageW = 210;
@@ -126,8 +130,11 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
       <text x="31" y="53" font-size="3.4" font-weight="700" fill="#334155">ALUNO(A): <tspan fill="#0F172A">${esc(alunoNome || '______________________________________________')}</tspan></text>
 
       <line x1="26" y1="57" x2="184" y2="57" stroke="#CBD5E1" stroke-width="0.4" />
-      <text x="31" y="63" font-size="2.9" fill="#334155">INSTRUÇÕES: Preencha totalmente a bolinha com caneta preta ou azul escura. Não rasure.</text>
-      <text x="31" y="68" font-size="2.9" fill="#334155">Duas ou mais marcações na mesma questão anulam a questão. Não dobre nem risque os 4 quadrados dos cantos.</text>
+      ${areasLegend
+        ? `<text x="31" y="62.2" font-size="2.75" font-weight="700" fill="#1E293B">ÁREAS: ${esc(areasLegend.slice(0, 105))}</text>
+      <text x="31" y="67.5" font-size="2.7" fill="#334155">Preencha totalmente a bolinha com caneta preta/azul escura. 2+ marcações anulam a questão. Não dobre os 4 cantos.</text>`
+        : `<text x="31" y="63" font-size="2.9" fill="#334155">INSTRUÇÕES: Preencha totalmente a bolinha com caneta preta ou azul escura. Não rasure.</text>
+      <text x="31" y="68" font-size="2.9" fill="#334155">Duas ou mais marcações na mesma questão anulam a questão. Não dobre nem risque os 4 quadrados dos cantos.</text>`}
 
       <!-- GRADE DE QUESTÕES SINCRONIZADA COM templates.js -->
       ${questionsSvg}

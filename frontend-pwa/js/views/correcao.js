@@ -15,8 +15,8 @@ import {
 import { openOmrScanner } from '../omr/camera-ui.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
 import {
-  badgeForValidation, calcularMetricasLocal, esc, formatNumber,
-  openModal, safeJsonParse, showToast
+  badgeForValidation, calcularMetricasLocal, calcularMetricasPorArea, esc, formatNumber,
+  getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
 } from '../utils.js';
 
 export async function renderCorrecaoView(container, ctx, preset = {}) {
@@ -408,10 +408,43 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
   function renderManualScreen() {
     const prova = getSelectedProva();
     const letters = getAlternativesForCount(prova.alternativas_qtd);
+    const areas = getProvaAreas(prova);
     const totalQ = state.currentRespostas.length;
     const filledCount = state.currentRespostas.filter((r) => Boolean(r.marcada)).length;
     const missingCount = totalQ - filledCount;
     const pct = Math.round((filledCount / totalQ) * 100);
+
+    let lastAreaKey = '';
+    const questionsHtml = state.currentRespostas.map((r, idx) => {
+      const area = areas.length > 1 ? getAreaForQuestion(areas, r.numero) : null;
+      const areaKey = area ? `${area.nome}__${area.inicio}` : '';
+      const areaBanner = area && areaKey !== lastAreaKey
+        ? `<div style="display:flex;align-items:center;gap:8px;padding:7px 12px;margin:10px 0 6px;border-radius:8px;background:var(--bg-elevated);border-left:4px solid ${esc(area.cor_hex)};font-size:12.5px;font-weight:800;">
+            <span style="width:9px;height:9px;border-radius:50%;background:${esc(area.cor_hex)};display:inline-block;"></span>
+            <span>${esc(area.nome)}</span>
+            <span style="margin-left:auto;font-size:11.5px;color:var(--text-secondary);font-weight:600;">Q${String(area.inicio).padStart(2, '0')} a Q${String(area.fim).padStart(2, '0')}</span>
+          </div>`
+        : '';
+      lastAreaKey = areaKey;
+      return `
+        ${areaBanner}
+        <div class="question-row ${r.marcada ? 'answered' : ''}" id="q-row-${r.numero}">
+          <div class="q-num">Q${String(r.numero).padStart(2, '0')}</div>
+          <div class="bubble-group">
+            ${letters.map((l) => `
+              <button type="button" class="bubble-btn ${r.marcada === l ? 'selected' : ''}"
+                data-qidx="${idx}" data-val="${l}" aria-label="Questão ${r.numero} alternativa ${l}">${l}</button>
+            `).join('')}
+          </div>
+          <div class="special-group">
+            <button type="button" class="chip-btn ${r.marcada === 'BRANCO' ? 'selected-branco' : ''}"
+              data-qidx="${idx}" data-val="BRANCO" title="Aluno não marcou nenhuma alternativa">Em Branco</button>
+            <button type="button" class="chip-btn ${r.marcada === 'ANULADA' ? 'selected-anulada' : ''}"
+              data-qidx="${idx}" data-val="ANULADA" title="Aluno marcou 2 ou mais alternativas na mesma questão">Anulada</button>
+          </div>
+        </div>
+      `;
+    }).join('');
 
     container.innerHTML = `
       <div class="manual-sticky-head">
@@ -435,23 +468,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       </div>
 
       <div id="manual-questions-list">
-        ${state.currentRespostas.map((r, idx) => `
-          <div class="question-row ${r.marcada ? 'answered' : ''}" id="q-row-${r.numero}">
-            <div class="q-num">Q${String(r.numero).padStart(2, '0')}</div>
-            <div class="bubble-group">
-              ${letters.map((l) => `
-                <button type="button" class="bubble-btn ${r.marcada === l ? 'selected' : ''}"
-                  data-qidx="${idx}" data-val="${l}" aria-label="Questão ${r.numero} alternativa ${l}">${l}</button>
-              `).join('')}
-            </div>
-            <div class="special-group">
-              <button type="button" class="chip-btn ${r.marcada === 'BRANCO' ? 'selected-branco' : ''}"
-                data-qidx="${idx}" data-val="BRANCO" title="Aluno não marcou nenhuma alternativa">Em Branco</button>
-              <button type="button" class="chip-btn ${r.marcada === 'ANULADA' ? 'selected-anulada' : ''}"
-                data-qidx="${idx}" data-val="ANULADA" title="Aluno marcou 2 ou mais alternativas na mesma questão">Anulada</button>
-            </div>
-          </div>
-        `).join('')}
+        ${questionsHtml}
       </div>
 
       <div class="manual-sticky-foot">
@@ -509,7 +526,9 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
   function renderReviewScreen() {
     const prova = getSelectedProva();
     const letters = getAlternativesForCount(prova.alternativas_qtd);
+    const areas = getProvaAreas(prova);
     const metrics = calcularMetricasLocal(prova, 'PRESENTE', state.currentRespostas);
+    const areaMetrics = areas.length > 1 ? calcularMetricasPorArea(prova, metrics.detalhes) : [];
 
     container.innerHTML = `
       <div class="card" style="margin-bottom:14px;">
@@ -549,6 +568,26 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           </div>
         </div>
 
+        ${areaMetrics.length > 1 ? `
+          <div style="margin-bottom:14px;">
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;color:var(--text-secondary);">Desempenho por Matéria:</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:8px;">
+              ${areaMetrics.map((am) => `
+                <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid ${esc(am.cor_hex)};">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <strong style="font-size:13px;">${esc(am.nome)}</strong>
+                    <span style="font-size:11px;color:var(--text-secondary);">Q${am.inicio}–Q${am.fim}</span>
+                  </div>
+                  <div class="tabular-nums" style="font-size:15px;font-weight:800;margin-top:4px;">
+                    ${am.gabaritoDisponivel ? `${am.acertos}/${am.total_questoes} (${formatNumber(am.aproveitamento_pct, 1)}%)` : '🔒 Sigiloso'}
+                  </div>
+                  ${am.gabaritoDisponivel ? `<div style="font-size:11px;color:var(--text-secondary);">Nota equiv.: ${formatNumber(am.nota_equivalente)}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
         ${state.currentPreviewUrl ? `
           <details style="margin-bottom:14px;" open>
             <summary style="cursor:pointer;font-weight:700;font-size:13px;margin-bottom:8px;">
@@ -564,15 +603,17 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         <div class="review-grid">
           ${state.currentRespostas.map((r, idx) => {
             const det = metrics.detalhes[idx];
+            const qArea = areas.length > 1 ? getAreaForQuestion(areas, r.numero) : null;
             const cls = r.lowConfidence
               ? 'warn'
               : (r.marcada === 'BRANCO' ? 'blank' : (r.marcada === 'ANULADA' ? 'err' : (det?.acertou === true ? 'ok' : (det?.acertou === false ? 'err' : ''))));
             return `
-              <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}">
+              <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}" ${qArea ? `style="border-top:3px solid ${esc(qArea.cor_hex)};"` : ''}>
                 <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
                   <strong class="tabular-nums">Q${String(r.numero).padStart(2, '0')}</strong>
                   <span style="font-size:11px;">${r.lowConfidence ? '⚠️ Revisar' : (det?.acertou === true ? '✓' : (det?.acertou === false ? '✗' : ''))}</span>
                 </div>
+                ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${esc(qArea.nome)}</div>` : ''}
                 <div style="font-size:15px;font-weight:800;">${esc(r.marcada)}</div>
                 ${metrics.gabaritoDisponivel ? `<div style="font-size:11px;color:var(--text-secondary);">Gab: ${esc(det?.correta)}</div>` : ''}
               </button>
