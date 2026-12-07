@@ -133,7 +133,7 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
       ${questionsSvg}
 
       <!-- RODAPÉ -->
-      <text x="105" y="287" text-anchor="middle" font-size="2.8" fill="#64748B">Z-read SEMED • Layout ${esc(geom.templateId)} • Mantenha os 4 marcadores de canto visíveis no escaneamento</text>
+      <text x="105" y="287" text-anchor="middle" font-size="2.8" fill="#64748B">Zedu SEMED • Layout ${esc(geom.templateId)} • Mantenha os 4 marcadores de canto visíveis no escaneamento</text>
     </svg>
   </div>
 </body>

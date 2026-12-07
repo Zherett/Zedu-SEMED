@@ -1,4 +1,4 @@
-# Z-read SEMED — Sistema de Monitoramento de Provas Municipais
+# Zedu SEMED — Sistema de Monitoramento de Provas Municipais
 
 Aplicação web responsiva (**PWA mobile-first** para leitura óptica por câmera OMR e lançamento manual em sala de aula; **desktop** para painéis gerenciais, homologação SEMED e auditoria) integrada a **Google Sheets** + **Google Apps Script**.
 

@@ -1,6 +1,6 @@
 {
-  "name": "Z-read SEMED — Monitoramento de Provas",
-  "short_name": "Z-read SEMED",
+  "name": "Zedu SEMED — Monitoramento de Provas",
+  "short_name": "Zedu SEMED",
   "description": "Correção OMR por câmera, lançamento manual e painéis gerenciais da rede municipal de ensino.",
   "start_url": "./index.html",
   "scope": "./",

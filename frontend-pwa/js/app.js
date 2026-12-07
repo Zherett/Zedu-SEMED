@@ -240,9 +240,9 @@ async function renderShell() {
       <aside class="sidebar" aria-label="Menu principal">
         <div class="sidebar-header">
           <div class="brand">
-            <img src="./assets/icon.svg" alt="Z-read SEMED" />
+            <img src="./assets/icon.svg" alt="Zedu SEMED" />
             <div class="brand-text">
-              <span class="brand-title">Z-read SEMED</span>
+              <span class="brand-title">Zedu SEMED</span>
               <span class="brand-sub">${esc(escolaVinculada || 'SEMED')}</span>
             </div>
           </div>
