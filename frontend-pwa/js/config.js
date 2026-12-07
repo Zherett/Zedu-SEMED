@@ -9,7 +9,7 @@ export const APP_CONFIG = {
 
   // Cole aqui a URL /exec do seu Google Apps Script publicado como Web App.
   // Também pode ser configurada na tela de Login (ícone de engrenagem) e salva no navegador.
-  DEFAULT_API_URL: '',
+  DEFAULT_API_URL: 'https://script.google.com/macros/s/AKfycbyjTFFIL_E-6FbtZaMwblw1OTSn0SHKTm3VqNsXrut6eWoUynRaJoZ_rfUUTxWKiLPO/exec',
 
   // Padrões confirmados para criação de provas
   PROVA_DEFAULTS: {
