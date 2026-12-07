@@ -20,8 +20,3 @@ Aplicação web responsiva (**PWA mobile-first** para leitura óptica por câmer
 - **Offline-First (`IndexedDB`):** download prévio de turmas para zona rural, fila local de envio em lote e detecção de conflito (`CONFLITO_JA_APROVADO`).
 - **Auditoria (`Logs_Auditoria`):** registro append-only no servidor; consulta, filtros e exportação exclusivos para `ADM`.
 
-## Como Publicar no GitHub Pages (Repositório Público com Segurança)
-1. Verifique que `.gitignore` mantém `backend-gas/` fora do commit (`git status` não deve exibir `backend-gas/`).
-2. Configure `DEFAULT_API_URL` em `frontend-pwa/js/config.js` com a URL `/exec` do seu Apps Script (ou informe pela tela de Login).
-3. Publique a pasta `frontend-pwa/` no GitHub Pages (ou copie o conteúdo de `frontend-pwa/` para a branch `gh-pages` / raiz).
-4. Para testar localmente com câmera e ES Modules, sirva `frontend-pwa/` com um servidor HTTP local (ex.: `npx serve frontend-pwa` ou `python -m http.server 8080 --directory frontend-pwa`).
