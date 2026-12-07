@@ -1,0 +1,772 @@
+// ============================================================================
+// Fluxo de Correção Híbrida: OMR por Câmera + Marcação Manual + Conferência
+// - ADM / TECNICO_SEMED: Prova -> Escola -> Turma -> Aluno (grava direto em Oficiais)
+// - ESCOLA: Prova -> Turma -> Aluno (envia para Resultados_Enviados / Validação)
+// - Bloqueio de provas fechadas (ESCOLA só lança em EM_CORRECAO)
+// - Suporte a PRESENTE, AUSENTE e TRANSFERIDO + edição 1-toque na conferência
+// ============================================================================
+
+import { apiCall } from '../api.js';
+import { PERFIS, PROVA_STATUS_LABELS, getAlternativesForCount, getSerieLabel } from '../config.js';
+import {
+  cacheGet, cacheSet, enqueueOfflineResult,
+  listLocalResultsByProvaTurma, removeSyncQueueByRegistro, saveLocalResult
+} from '../offline-db.js';
+import { openOmrScanner } from '../omr/camera-ui.js';
+import { openPrintableAnswerSheet } from '../sheet-generator.js';
+import {
+  badgeForValidation, calcularMetricasLocal, esc, formatNumber,
+  openModal, safeJsonParse, showToast
+} from '../utils.js';
+
+export async function renderCorrecaoView(container, ctx, preset = {}) {
+  const { user, catalog } = ctx;
+  const uid = user.usuario_id;
+  const isEscola = user.perfil === PERFIS.ESCOLA;
+  const isDirectOfficial = user.perfil === PERFIS.ADM || user.perfil === PERFIS.TECNICO_SEMED;
+
+  const isAtiva = (obj) => obj && obj.ativa !== false && obj.ativa !== 'false';
+  const escolas = (catalog.escolas || []).filter((e) => isAtiva(e) || String(e.escola_id) === String(preset.escolaId || user.escola_id));
+  const provasAtivas = (catalog.provas || []).filter((p) => p.status !== 'RASCUNHO');
+
+  const state = {
+    provaId: preset.provaId || provasAtivas.find((p) => p.status === 'EM_CORRECAO')?.prova_id || provasAtivas[0]?.prova_id || '',
+    escolaId: isEscola ? user.escola_id : (preset.escolaId || escolas[0]?.escola_id || ''),
+    turmaId: preset.turmaId || '',
+    loadedKey: '',
+    filterStatus: 'TODOS',
+    alunos: [],
+    resultadosMap: new Map(),
+    mode: 'HUB', // 'HUB' | 'MANUAL' | 'REVIEW'
+    currentAluno: null,
+    currentOrigem: 'MANUAL', // 'OMR' | 'MANUAL'
+    currentRespostas: [], // [{ numero, marcada, lowConfidence? }]
+    currentPreviewUrl: ''
+  };
+
+  function getSelectedProva() {
+    return (catalog.provas || []).find((p) => p.prova_id === state.provaId) || null;
+  }
+
+  function getFilteredTurmas() {
+    const prova = getSelectedProva();
+    return (catalog.turmas || []).filter((t) => {
+      if (!isAtiva(t) && String(t.turma_id) !== String(preset.turmaId || '')) return false;
+      if (String(t.escola_id) !== String(state.escolaId)) return false;
+      if (prova && prova.serie && String(t.serie) !== String(prova.serie)) return false;
+      return true;
+    });
+  }
+
+  async function loadTurmaData() {
+    if (!state.provaId || !state.turmaId) {
+      state.alunos = [];
+      state.resultadosMap = new Map();
+      return;
+    }
+
+    const cacheKey = `USR_${uid}_TURMA_PKG_${state.provaId}__${state.turmaId}`;
+    let alunosList = [];
+    const rMap = new Map();
+
+    if (navigator.onLine) {
+      try {
+        const res = await apiCall('baixarPacoteOffline', {
+          prova_id: state.provaId,
+          turma_id: state.turmaId
+        });
+        alunosList = res.alunos || [];
+        (res.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
+        await cacheSet(cacheKey, res);
+      } catch {
+        const cached = await cacheGet(cacheKey);
+        if (cached) {
+          alunosList = cached.alunos || [];
+          (cached.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
+        }
+      }
+    } else {
+      const cached = await cacheGet(cacheKey);
+      if (cached) {
+        alunosList = cached.alunos || [];
+        (cached.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
+      }
+    }
+
+    // Sobrepõe resultados locais pendentes da fila offline DO MESMO USUÁRIO
+    const localRes = await listLocalResultsByProvaTurma(state.provaId, state.turmaId, uid);
+    localRes.forEach((lr) => {
+      if (lr.status_validacao === 'OFFLINE_PENDENTE' || !rMap.has(String(lr.aluno_id))) {
+        rMap.set(String(lr.aluno_id), lr);
+      }
+    });
+
+    state.alunos = alunosList.sort((a, b) => String(a.nome_completo).localeCompare(String(b.nome_completo), 'pt-BR'));
+    state.resultadosMap = rMap;
+    state.loadedKey = `${state.provaId}__${state.turmaId}`;
+  }
+
+  async function render(opts = {}) {
+    if (state.mode === 'MANUAL') {
+      renderManualScreen();
+      return;
+    }
+    if (state.mode === 'REVIEW') {
+      renderReviewScreen();
+      return;
+    }
+    await renderHubScreen(opts);
+  }
+
+  async function renderHubScreen({ forceReload = false } = {}) {
+    const turmas = getFilteredTurmas();
+    if (!turmas.some((t) => t.turma_id === state.turmaId)) {
+      state.turmaId = turmas[0]?.turma_id || '';
+    }
+    const desiredKey = `${state.provaId}__${state.turmaId}`;
+    if (forceReload || state.loadedKey !== desiredKey) {
+      await loadTurmaData();
+    }
+
+    const prova = getSelectedProva();
+    const escolaAtual = escolas.find((e) => String(e.escola_id) === String(state.escolaId))
+      || (catalog.escolas || []).find((e) => String(e.escola_id) === String(state.escolaId));
+    const turmaAtual = turmas.find((t) => String(t.turma_id) === String(state.turmaId));
+    const unidadeInativa = Boolean((escolaAtual && !isAtiva(escolaAtual)) || (turmaAtual && !isAtiva(turmaAtual)));
+    const provaBloqueadaEscola = Boolean(isEscola && prova && prova.status !== 'EM_CORRECAO');
+    const alunosAtivos = state.alunos.filter((a) => a.situacao_matricula === 'ATIVO');
+    const totalAtivos = alunosAtivos.length;
+    const totalLancados = alunosAtivos.filter((a) => state.resultadosMap.has(String(a.aluno_id))).length;
+    const pctColeta = totalAtivos > 0 ? Math.round((totalLancados / totalAtivos) * 100) : 0;
+
+    const filteredAlunos = state.alunos.filter((a) => {
+      const r = state.resultadosMap.get(String(a.aluno_id));
+      if (state.filterStatus === 'PENDENTES') return a.situacao_matricula === 'ATIVO' && !r;
+      if (state.filterStatus === 'CORRIGIDOS') return Boolean(r && r.situacao_prova === 'PRESENTE');
+      if (state.filterStatus === 'AUSENTES') return Boolean(r && (r.situacao_prova === 'AUSENTE' || r.situacao_prova === 'TRANSFERIDO'));
+      if (state.filterStatus === 'REJEITADOS') return Boolean(r && r.status_validacao === 'REJEITADO');
+      return true;
+    });
+
+    container.innerHTML = `
+      <div class="filter-bar">
+        <div class="field">
+          <label>Prova</label>
+          <select class="select" id="cor-prova-sel">
+            ${provasAtivas.length === 0 ? `<option value="">Nenhuma prova disponível</option>` : ''}
+            ${provasAtivas.map((p) => `<option value="${esc(p.prova_id)}" ${p.prova_id === state.provaId ? 'selected' : ''}>${esc(p.titulo)} (${esc(getSerieLabel(p.serie))} • ${p.total_questoes}Q • ${esc(PROVA_STATUS_LABELS[p.status] || p.status)})</option>`).join('')}
+          </select>
+        </div>
+
+        ${!isEscola ? `
+          <div class="field">
+            <label>Escola (Obrigatório para ADM / SEMED)</label>
+            <select class="select" id="cor-escola-sel">
+              ${escolas.map((e) => `<option value="${esc(e.escola_id)}" ${e.escola_id === state.escolaId ? 'selected' : ''}>${esc(e.nome_escola)}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        <div class="field">
+          <label>Turma (${prova ? esc(getSerieLabel(prova.serie)) : 'Série'})</label>
+          <select class="select" id="cor-turma-sel">
+            ${turmas.length === 0 ? `<option value="">Nenhuma turma desta série na escola</option>` : ''}
+            ${turmas.map((t) => `<option value="${esc(t.turma_id)}" ${t.turma_id === state.turmaId ? 'selected' : ''}>${esc(t.nome_turma)} (${esc(t.turno)})</option>`).join('')}
+          </select>
+        </div>
+
+        ${prova && state.turmaId ? `
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm" id="btn-download-offline" title="Baixar alunos e prova para corrigir sem internet">📥 Salvar p/ Offline</button>
+            <button class="btn btn-sm" id="btn-print-sheet">🖨️ Cartão A4</button>
+          </div>
+        ` : ''}
+      </div>
+
+      ${unidadeInativa ? `
+        <div class="card" style="background:var(--danger-soft);border-color:var(--danger);margin-bottom:14px;">
+          <strong style="color:var(--danger);">⛔ Escola ou Turma Inativa</strong>
+          <p style="margin:4px 0 0;font-size:13px;">
+            Novos lançamentos e alterações de resultados estão bloqueados para unidades/turmas inativas.
+          </p>
+        </div>
+      ` : ''}
+
+      ${provaBloqueadaEscola ? `
+        <div class="card" style="background:var(--warning-soft);border-color:var(--warning);margin-bottom:14px;">
+          <strong style="color:var(--warning);">🔒 Prova com lançamento bloqueado para escolas (${esc(PROVA_STATUS_LABELS[prova.status] || prova.status)})</strong>
+          <p style="margin:4px 0 0;font-size:13px;">
+            O lançamento e a visualização do gabarito pelas escolas só são liberados quando o administrador altera o status da prova para <strong>Em Correção</strong>.
+          </p>
+        </div>
+      ` : ''}
+
+      ${!prova || !state.turmaId ? `
+        <div class="card">
+          <p style="color:var(--text-secondary);margin:0;">Selecione uma prova e uma turma compatível para iniciar a correção.</p>
+        </div>
+      ` : `
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+            <div>
+              <strong>Progresso da Coleta na Turma:</strong>
+              <span class="tabular-nums">${totalLancados} de ${totalAtivos} alunos ativos (${pctColeta}%)</span>
+            </div>
+            <span class="badge ${isDirectOfficial ? 'badge-success' : 'badge-accent'}">
+              ${isDirectOfficial ? '★ Lançamento Direto em Resultados Oficiais' : '⏳ Envio para Validação SEMED'}
+            </span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pctColeta}%;"></div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
+            ${[
+              ['TODOS', `Todos (${state.alunos.length})`],
+              ['PENDENTES', `Pendentes (${Math.max(0, totalAtivos - totalLancados)})`],
+              ['CORRIGIDOS', 'Presentes'],
+              ['AUSENTES', 'Ausentes / Transf.'],
+              ['REJEITADOS', 'Rejeitados SEMED']
+            ].map(([code, lbl]) => `
+              <button class="btn btn-sm ${state.filterStatus === code ? 'btn-primary' : ''}" data-filter-st="${code}">${lbl}</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="grid" style="gap:10px;">
+          ${filteredAlunos.length === 0 ? `<div class="card" style="text-align:center;color:var(--text-secondary);">Nenhum aluno neste filtro.</div>` : ''}
+          ${filteredAlunos.map((a) => {
+            const r = state.resultadosMap.get(String(a.aluno_id));
+            const lockedApproved = !isDirectOfficial && r && r.status_validacao === 'APROVADO';
+            const canGrade = !lockedApproved && !provaBloqueadaEscola && !unidadeInativa;
+            const isMaskedScore = r && r.situacao_prova === 'PRESENTE' && (r.nota === '' || r.nota === null || r.nota === undefined);
+            return `
+              <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div style="min-width:220px;flex:1;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong style="font-size:15px;">${esc(a.nome_completo)}</strong>
+                    ${a.situacao_matricula !== 'ATIVO' ? `<span class="badge badge-neutral">Matr.: ${esc(a.situacao_matricula)}</span>` : ''}
+                    ${r ? badgeForValidation(r.status_validacao) : '<span class="badge badge-neutral">Pendente</span>'}
+                  </div>
+                  ${r ? `
+                    <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;" class="tabular-nums">
+                      ${r.situacao_prova === 'AUSENTE'
+                        ? 'Marcado como <strong>AUSENTE</strong> nesta prova (não entra como nota 0 na média).'
+                        : r.situacao_prova === 'TRANSFERIDO'
+                          ? 'Marcado como <strong>TRANSFERIDO</strong> nesta prova (não bloqueia fechamento nem entra na média).'
+                          : isMaskedScore
+                            ? `<strong>🔒 Nota sigilosa</strong> (gabarito oculto) • ${esc(r.origem_correcao)}`
+                            : `Nota: <strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%) • ${esc(r.origem_correcao)}`}
+                    </div>
+                    ${r.status_validacao === 'REJEITADO' && r.observacao_semed ? `
+                      <div style="margin-top:5px;font-size:12px;color:var(--danger);font-weight:700;">
+                        Motivo SEMED: ${esc(r.observacao_semed)}
+                      </div>
+                    ` : ''}
+                  ` : ''}
+                </div>
+
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  ${lockedApproved ? `
+                    <span class="badge badge-success">Homologado — somente SEMED/ADM altera</span>
+                  ` : canGrade ? `
+                    <button class="btn btn-primary btn-sm" data-act="omr" data-alu="${esc(a.aluno_id)}">📷 Câmera (OMR)</button>
+                    <button class="btn btn-sm" data-act="manual" data-alu="${esc(a.aluno_id)}">✎ Manual</button>
+                    <button class="btn btn-sm" data-act="ausente" data-alu="${esc(a.aluno_id)}">Ausente</button>
+                    <button class="btn btn-sm" data-act="transferido" data-alu="${esc(a.aluno_id)}">Transferido</button>
+                  ` : `
+                    <span class="badge badge-neutral">Somente leitura</span>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `}
+    `;
+
+    container.querySelector('#cor-prova-sel')?.addEventListener('change', (e) => {
+      state.provaId = e.target.value;
+      state.turmaId = '';
+      render();
+    });
+    container.querySelector('#cor-escola-sel')?.addEventListener('change', (e) => {
+      state.escolaId = e.target.value;
+      state.turmaId = '';
+      render();
+    });
+    container.querySelector('#cor-turma-sel')?.addEventListener('change', (e) => {
+      state.turmaId = e.target.value;
+      render();
+    });
+
+    container.querySelectorAll('[data-filter-st]').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.filterStatus = b.dataset.filterSt;
+        render();
+      });
+    });
+
+    container.querySelector('#btn-download-offline')?.addEventListener('click', async () => {
+      if (!navigator.onLine) {
+        return showToast('Você está offline. Conecte-se para atualizar o pacote da turma.', 'warning');
+      }
+      const btn = container.querySelector('#btn-download-offline');
+      btn.disabled = true;
+      try {
+        const res = await apiCall('baixarPacoteOffline', { prova_id: state.provaId, turma_id: state.turmaId });
+        await cacheSet(`USR_${uid}_TURMA_PKG_${state.provaId}__${state.turmaId}`, res);
+        const rMap = new Map();
+        (res.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
+        const localRes = await listLocalResultsByProvaTurma(state.provaId, state.turmaId, uid);
+        localRes.forEach((lr) => {
+          if (lr.status_validacao === 'OFFLINE_PENDENTE' || !rMap.has(String(lr.aluno_id))) {
+            rMap.set(String(lr.aluno_id), lr);
+          }
+        });
+        state.alunos = (res.alunos || []).sort((a, b) => String(a.nome_completo).localeCompare(String(b.nome_completo), 'pt-BR'));
+        state.resultadosMap = rMap;
+        state.loadedKey = `${state.provaId}__${state.turmaId}`;
+        await render();
+        showToast('Turma e prova atualizadas e salvas para correção offline!', 'success');
+      } catch (err) {
+        showToast(err.message, 'danger');
+        btn.disabled = false;
+      }
+    });
+
+    container.querySelector('#btn-print-sheet')?.addEventListener('click', () => {
+      const escObj = escolas.find((x) => x.escola_id === state.escolaId);
+      const trmObj = turmas.find((x) => x.turma_id === state.turmaId);
+      openPrintableAnswerSheet(prova, {
+        escolaNome: escObj?.nome_escola || '',
+        turmaNome: trmObj ? `${trmObj.nome_turma} (${getSerieLabel(trmObj.serie)})` : ''
+      });
+    });
+
+    container.querySelectorAll('[data-act]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const aluno = state.alunos.find((x) => x.aluno_id === btn.dataset.alu);
+        if (!aluno) return;
+        const act = btn.dataset.act;
+        if (act === 'omr') startOmrForAluno(aluno);
+        else if (act === 'manual') startManualForAluno(aluno);
+        else if (act === 'ausente') markAlunoSemProva(aluno, 'AUSENTE');
+        else if (act === 'transferido') markAlunoSemProva(aluno, 'TRANSFERIDO');
+      });
+    });
+  }
+
+  function startOmrForAluno(aluno) {
+    const prova = getSelectedProva();
+    state.currentAluno = aluno;
+    openOmrScanner({
+      alunoNome: aluno.nome_completo,
+      prova,
+      onResult: (omrRes) => {
+        state.currentOrigem = 'OMR';
+        state.currentRespostas = omrRes.respostas.map((r) => ({
+          numero: r.numero,
+          marcada: r.marcada,
+          lowConfidence: Boolean(r.lowConfidence)
+        }));
+        state.currentPreviewUrl = omrRes.previewDataUrl || '';
+        state.mode = 'REVIEW';
+        if (omrRes.rotationDeg && omrRes.rotationDeg !== 0) {
+          showToast(`Orientação da folha corrigida automaticamente (${omrRes.rotationDeg}°).`, 'info', 4500);
+        }
+        if (omrRes.uncertainCount > 0) {
+          showToast(`${omrRes.uncertainCount} questão(ões) com leitura incerta/rasura destacada(s) em amarelo para revisão.`, 'warning', 5000);
+        }
+        render();
+      },
+      onSwitchManual: () => startManualForAluno(aluno),
+      onCancel: () => {}
+    });
+  }
+
+  function startManualForAluno(aluno) {
+    const prova = getSelectedProva();
+    const totalQ = Number(prova.total_questoes || 20);
+    const existing = state.resultadosMap.get(String(aluno.aluno_id));
+    const parsedPrev = existing && existing.situacao_prova === 'PRESENTE'
+      ? safeJsonParse(existing.respostas_lidas_json, [])
+      : [];
+    const prevMap = new Map(parsedPrev.map((r) => [Number(r.numero), String(r.marcada)]));
+
+    state.currentAluno = aluno;
+    state.currentOrigem = 'MANUAL';
+    state.currentPreviewUrl = '';
+    state.currentRespostas = Array.from({ length: totalQ }, (_, i) => ({
+      numero: i + 1,
+      marcada: prevMap.get(i + 1) || '',
+      lowConfidence: false
+    }));
+    state.mode = 'MANUAL';
+    render();
+  }
+
+  function renderManualScreen() {
+    const prova = getSelectedProva();
+    const letters = getAlternativesForCount(prova.alternativas_qtd);
+    const totalQ = state.currentRespostas.length;
+    const filledCount = state.currentRespostas.filter((r) => Boolean(r.marcada)).length;
+    const missingCount = totalQ - filledCount;
+    const pct = Math.round((filledCount / totalQ) * 100);
+
+    container.innerHTML = `
+      <div class="manual-sticky-head">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+          <div>
+            <button class="btn btn-ghost btn-sm" id="man-back-hub" style="padding:0 6px;min-height:30px;">← Voltar à Turma</button>
+            <div style="font-weight:800;font-size:16px;">${esc(state.currentAluno.nome_completo)}</div>
+            <div style="font-size:12px;color:var(--text-secondary);">${esc(prova.titulo)} • ${totalQ} questões (${letters.join('–')})</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="tabular-nums" style="font-weight:800;font-size:14px;color:${missingCount === 0 ? 'var(--success)' : 'var(--warning)'};">
+              ${filledCount}/${totalQ} preenchidas ${missingCount > 0 ? `(faltam ${missingCount})` : '✓ Completo'}
+            </div>
+            ${missingCount > 0 ? `<button class="btn btn-sm" id="btn-jump-pending" style="margin-top:4px;">↓ Próxima pendente</button>` : ''}
+          </div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
+        <div style="font-size:11.5px;color:var(--text-secondary);margin-top:6px;">
+          <strong>Regras:</strong> use <strong>Em Branco</strong> quando o aluno não marcou nenhuma opção; use <strong>Anulada</strong> quando o aluno marcou 2 ou mais opções na mesma questão.
+        </div>
+      </div>
+
+      <div id="manual-questions-list">
+        ${state.currentRespostas.map((r, idx) => `
+          <div class="question-row ${r.marcada ? 'answered' : ''}" id="q-row-${r.numero}">
+            <div class="q-num">Q${String(r.numero).padStart(2, '0')}</div>
+            <div class="bubble-group">
+              ${letters.map((l) => `
+                <button type="button" class="bubble-btn ${r.marcada === l ? 'selected' : ''}"
+                  data-qidx="${idx}" data-val="${l}" aria-label="Questão ${r.numero} alternativa ${l}">${l}</button>
+              `).join('')}
+            </div>
+            <div class="special-group">
+              <button type="button" class="chip-btn ${r.marcada === 'BRANCO' ? 'selected-branco' : ''}"
+                data-qidx="${idx}" data-val="BRANCO" title="Aluno não marcou nenhuma alternativa">Em Branco</button>
+              <button type="button" class="chip-btn ${r.marcada === 'ANULADA' ? 'selected-anulada' : ''}"
+                data-qidx="${idx}" data-val="ANULADA" title="Aluno marcou 2 ou mais alternativas na mesma questão">Anulada</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="manual-sticky-foot">
+        <div style="font-size:13px;font-weight:700;color:${missingCount === 0 ? 'var(--success)' : 'var(--warning)'};">
+          ${missingCount === 0
+            ? '✓ Todas as questões definidas. Pronto para conferir!'
+            : `⚠️ Bloqueado: faltam ${missingCount} questão(ões) para preencher.`}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" id="man-switch-omr">📷 Trocar p/ Câmera</button>
+          <button class="btn ${missingCount === 0 ? 'btn-primary' : 'btn-warning'}" id="man-finish-btn">
+            ${missingCount === 0 ? 'Conferir Resultado →' : `Faltam ${missingCount} questões`}
+          </button>
+        </div>
+      </div>
+    `;
+
+    const scrollToFirstPending = () => {
+      const first = state.currentRespostas.find((r) => !r.marcada);
+      if (!first) return;
+      const el = container.querySelector(`#q-row-${first.numero}`);
+      if (el) {
+        el.classList.add('pending-highlight');
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => el.classList.remove('pending-highlight'), 2200);
+      }
+    };
+
+    container.querySelector('#man-back-hub').addEventListener('click', () => {
+      state.mode = 'HUB';
+      render();
+    });
+    container.querySelector('#btn-jump-pending')?.addEventListener('click', scrollToFirstPending);
+    container.querySelector('#man-switch-omr').addEventListener('click', () => startOmrForAluno(state.currentAluno));
+
+    container.querySelectorAll('[data-qidx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.qidx);
+        state.currentRespostas[idx].marcada = btn.dataset.val;
+        renderManualScreen();
+      });
+    });
+
+    container.querySelector('#man-finish-btn').addEventListener('click', () => {
+      if (missingCount > 0) {
+        showToast(`Preencha todas as questões antes de concluir (faltam ${missingCount}).`, 'warning');
+        scrollToFirstPending();
+        return;
+      }
+      state.mode = 'REVIEW';
+      render();
+    });
+  }
+
+  function renderReviewScreen() {
+    const prova = getSelectedProva();
+    const letters = getAlternativesForCount(prova.alternativas_qtd);
+    const metrics = calcularMetricasLocal(prova, 'PRESENTE', state.currentRespostas);
+
+    container.innerHTML = `
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Conferência — ${esc(state.currentAluno.nome_completo)}</h3>
+            <p class="card-subtitle">
+              ${esc(prova.titulo)} • Origem: <strong>${esc(state.currentOrigem)}</strong> •
+              ${isDirectOfficial ? 'Destino: <strong>Resultados Oficiais (Direto)</strong>' : 'Destino: <strong>Validação SEMED</strong>'}
+            </p>
+          </div>
+          <span class="badge ${navigator.onLine ? 'badge-success' : 'badge-warning'}">
+            ${navigator.onLine ? '🟢 Envio Imediato' : '☁ Salvará na Fila Offline'}
+          </span>
+        </div>
+
+        <div class="grid grid-4" style="margin-bottom:14px;">
+          <div class="kpi-card">
+            <span class="kpi-label">Nota</span>
+            <span class="kpi-value" style="color:var(--accent);">${metrics.gabaritoDisponivel ? formatNumber(metrics.nota) : 'Sigiloso'}</span>
+            <span class="kpi-foot">Máxima: ${esc(prova.nota_maxima)}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Aproveitamento</span>
+            <span class="kpi-value" style="color:var(--success);">${metrics.gabaritoDisponivel ? `${formatNumber(metrics.aproveitamento_pct, 1)}%` : '-'}</span>
+            <span class="kpi-foot">${metrics.gabaritoDisponivel ? 'Validado e recalculado no servidor' : 'Gabarito sigiloso'}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Acertos / Erros</span>
+            <span class="kpi-value">${metrics.gabaritoDisponivel ? `${metrics.acertos} / ${metrics.erros}` : '-'}</span>
+            <span class="kpi-foot">Total: ${prova.total_questoes} questões</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Branco / Anuladas</span>
+            <span class="kpi-value">${metrics.em_branco} / ${metrics.anuladas}</span>
+            <span class="kpi-foot">Anulada = 2+ marcações do aluno</span>
+          </div>
+        </div>
+
+        ${state.currentPreviewUrl ? `
+          <details style="margin-bottom:14px;" open>
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;margin-bottom:8px;">
+              🖼️ Folha Retificada pelo OMR (Verde = lida | Amarelo = dúvida | Vermelho = 2+ marcações)
+            </summary>
+            <img src="${state.currentPreviewUrl}" alt="Prévia OMR" style="max-width:300px;width:100%;border-radius:10px;border:1px solid var(--border);" />
+          </details>
+        ` : ''}
+
+        <div style="margin-bottom:8px;font-size:13px;font-weight:700;">
+          Grade Revisável por Questão (toque em qualquer questão para escolher a resposta em 1 toque):
+        </div>
+        <div class="review-grid">
+          ${state.currentRespostas.map((r, idx) => {
+            const det = metrics.detalhes[idx];
+            const cls = r.lowConfidence
+              ? 'warn'
+              : (r.marcada === 'BRANCO' ? 'blank' : (r.marcada === 'ANULADA' ? 'err' : (det?.acertou === true ? 'ok' : (det?.acertou === false ? 'err' : ''))));
+            return `
+              <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}">
+                <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
+                  <strong class="tabular-nums">Q${String(r.numero).padStart(2, '0')}</strong>
+                  <span style="font-size:11px;">${r.lowConfidence ? '⚠️ Revisar' : (det?.acertou === true ? '✓' : (det?.acertou === false ? '✗' : ''))}</span>
+                </div>
+                <div style="font-size:15px;font-weight:800;">${esc(r.marcada)}</div>
+                ${metrics.gabaritoDisponivel ? `<div style="font-size:11px;color:var(--text-secondary);">Gab: ${esc(det?.correta)}</div>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="manual-sticky-foot">
+        <button class="btn" id="rev-redo-btn">${state.currentOrigem === 'OMR' ? '📷 Reescanear' : '✎ Voltar e Refazer'}</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary" id="rev-save-btn">💾 Salvar</button>
+          <button class="btn btn-success" id="rev-save-next-btn">💾 Salvar e Próximo Aluno →</button>
+        </div>
+      </div>
+    `;
+
+    // Seletor direto 1-toque para correção rápida na conferência
+    container.querySelectorAll('[data-rev-idx]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const idx = Number(chip.dataset.revIdx);
+        const cur = state.currentRespostas[idx];
+        openModal({
+          title: `Ajustar Questão ${String(cur.numero).padStart(2, '0')}`,
+          bodyHtml: `
+            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:8px 0 14px;">
+              ${letters.map((l) => `
+                <button type="button" class="bubble-btn ${cur.marcada === l ? 'selected' : ''}" data-pick-val="${l}">${l}</button>
+              `).join('')}
+            </div>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <button type="button" class="chip-btn ${cur.marcada === 'BRANCO' ? 'selected-branco' : ''}" data-pick-val="BRANCO">Em Branco (0 marcações)</button>
+              <button type="button" class="chip-btn ${cur.marcada === 'ANULADA' ? 'selected-anulada' : ''}" data-pick-val="ANULADA">Anulada (2+ marcações)</button>
+            </div>
+          `,
+          onMount: (root, close) => {
+            root.querySelectorAll('[data-pick-val]').forEach((b) => {
+              b.addEventListener('click', () => {
+                cur.marcada = b.dataset.pickVal;
+                cur.lowConfidence = false;
+                close();
+                renderReviewScreen();
+              });
+            });
+          }
+        });
+      });
+    });
+
+    container.querySelector('#rev-redo-btn').addEventListener('click', () => {
+      if (state.currentOrigem === 'OMR') {
+        startOmrForAluno(state.currentAluno);
+      } else {
+        state.mode = 'MANUAL';
+        render();
+      }
+    });
+
+    const persistAndAdvance = async (goNext) => {
+      const btn1 = container.querySelector('#rev-save-btn');
+      const btn2 = container.querySelector('#rev-save-next-btn');
+      btn1.disabled = true;
+      btn2.disabled = true;
+
+      const ok = await saveStudentResult({
+        aluno: state.currentAluno,
+        situacaoProva: 'PRESENTE',
+        origemCorrecao: state.currentOrigem,
+        respostas: state.currentRespostas.map((r) => ({ numero: r.numero, marcada: r.marcada })),
+        metrics
+      });
+
+      if (!ok) {
+        btn1.disabled = false;
+        btn2.disabled = false;
+        return;
+      }
+
+      if (goNext) {
+        const nextPending = state.alunos.find(
+          (a) => a.situacao_matricula === 'ATIVO' &&
+            a.aluno_id !== state.currentAluno.aluno_id &&
+            !state.resultadosMap.has(String(a.aluno_id))
+        );
+        if (nextPending) {
+          if (state.currentOrigem === 'OMR') {
+            state.mode = 'HUB';
+            await render();
+            startOmrForAluno(nextPending);
+          } else {
+            startManualForAluno(nextPending);
+          }
+          return;
+        }
+        showToast('Todos os alunos ativos desta turma já foram lançados!', 'success', 4500);
+      }
+
+      state.mode = 'HUB';
+      await render();
+    };
+
+    container.querySelector('#rev-save-btn').addEventListener('click', () => persistAndAdvance(false));
+    container.querySelector('#rev-save-next-btn').addEventListener('click', () => persistAndAdvance(true));
+  }
+
+  async function markAlunoSemProva(aluno, situacao) {
+    const desc = situacao === 'AUSENTE'
+      ? `Marcar ${aluno.nome_completo} como AUSENTE nesta prova?\n\nEle será contabilizado no fechamento da turma, sem entrar como nota 0 na média dos presentes.`
+      : `Marcar ${aluno.nome_completo} como TRANSFERIDO nesta prova?\n\nEle não bloqueará o fechamento da turma nem entrará na média.`;
+    if (!confirm(desc)) return;
+    const ok = await saveStudentResult({
+      aluno,
+      situacaoProva: situacao,
+      origemCorrecao: 'MANUAL',
+      respostas: [],
+      metrics: { nota: '', aproveitamento_pct: '' }
+    });
+    if (ok) render();
+  }
+
+  async function saveStudentResult({ aluno, situacaoProva, origemCorrecao, respostas, metrics }) {
+    const prova = getSelectedProva();
+    const turmas = getFilteredTurmas();
+    const turma = turmas.find((t) => t.turma_id === state.turmaId);
+
+    const itemPayload = {
+      prova_id: state.provaId,
+      aluno_id: aluno.aluno_id,
+      situacao_prova: situacaoProva,
+      origem_correcao: origemCorrecao,
+      respostas
+    };
+
+    const meta = {
+      aluno_nome: aluno.nome_completo,
+      prova_titulo: prova?.titulo || '',
+      turma_id: state.turmaId,
+      turma_nome: turma?.nome_turma || '',
+      escola_id: state.escolaId,
+      nota: metrics?.nota ?? '',
+      aproveitamento_pct: metrics?.aproveitamento_pct ?? ''
+    };
+
+    if (navigator.onLine) {
+      try {
+        const res = await apiCall('enviarResultadosLote', {
+          origem: 'ONLINE',
+          itens: [itemPayload]
+        });
+        const first = res.itens?.[0];
+        if (first && !first.ok) {
+          showToast(first.error || 'Registro rejeitado pelo servidor.', 'danger', 5000);
+          return false;
+        }
+        if (first?.resultado) {
+          await saveLocalResult(first.resultado, uid);
+          state.resultadosMap.set(String(aluno.aluno_id), first.resultado);
+        }
+        // Remove qualquer rascunho offline antigo da fila para este aluno/prova (evita sobrescrita reversa)
+        const removedPending = await removeSyncQueueByRegistro(`${state.provaId}__${aluno.aluno_id}`, uid);
+        if (removedPending > 0) {
+          await ctx.updateSyncIndicator();
+        }
+        showToast(
+          isDirectOfficial
+            ? `Salvo diretamente em Resultados Oficiais (${aluno.nome_completo})!`
+            : `Enviado para validação SEMED (${aluno.nome_completo})!`,
+          'success'
+        );
+        ctx.refreshBootstrap().catch(() => {});
+        return true;
+      } catch (err) {
+        if (err.code !== 'NETWORK_ERROR') {
+          showToast(err.message, 'danger', 5000);
+          return false;
+        }
+      }
+    }
+
+    await enqueueOfflineResult(itemPayload, meta, user);
+    await ctx.updateSyncIndicator();
+    state.resultadosMap.set(String(aluno.aluno_id), {
+      registro_id: `${state.provaId}__${aluno.aluno_id}`,
+      aluno_id: aluno.aluno_id,
+      situacao_prova: situacaoProva,
+      origem_correcao: origemCorrecao,
+      respostas_lidas_json: JSON.stringify(respostas || []),
+      nota: meta.nota,
+      aproveitamento_pct: meta.aproveitamento_pct,
+      status_validacao: 'OFFLINE_PENDENTE'
+    });
+    showToast(`Sem internet: salvo na fila offline local (${aluno.nome_completo}).`, 'warning', 4500);
+    return true;
+  }
+
+  await render();
+}

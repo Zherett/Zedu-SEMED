@@ -1,0 +1,9 @@
+# Segurança para repositório público no GitHub Pages:
+# Nunca versionar o backend Google Apps Script, IDs de planilha ou segredos locais.
+backend-gas/
+*.gs
+.env
+.env.*
+*.local.json
+.DS_Store
+Thumbs.db

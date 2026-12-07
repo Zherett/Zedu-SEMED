@@ -1,0 +1,19 @@
+{
+  "name": "Z-read SEMED — Monitoramento de Provas",
+  "short_name": "Z-read SEMED",
+  "description": "Correção OMR por câmera, lançamento manual e painéis gerenciais da rede municipal de ensino.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0B1220",
+  "theme_color": "#0B1220",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
