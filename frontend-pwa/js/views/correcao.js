@@ -14,6 +14,7 @@ import {
 } from '../offline-db.js';
 import { openOmrScanner } from '../omr/camera-ui.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
+import { icon } from '../icons.js';
 import {
   badgeForValidation, calcularMetricasLocal, calcularMetricasPorArea, esc, formatNumber,
   getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
@@ -177,27 +178,33 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
 
         ${prova && state.turmaId ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-sm" id="btn-download-offline" title="Baixar alunos e prova para corrigir sem internet">📥 Salvar p/ Offline</button>
-            <button class="btn btn-sm" id="btn-print-sheet">🖨️ Cartão A4</button>
+            <button class="btn btn-sm" id="btn-download-offline" title="Baixar alunos e prova para corrigir sem internet">${icon('inbox-down', { size: 15 })} Salvar p/ Offline</button>
+            <button class="btn btn-sm" id="btn-print-sheet">${icon('printer', { size: 15 })} Cartão A4</button>
           </div>
         ` : ''}
       </div>
 
       ${unidadeInativa ? `
-        <div class="card" style="background:var(--danger-soft);border-color:var(--danger);margin-bottom:14px;">
-          <strong style="color:var(--danger);">⛔ Escola ou Turma Inativa</strong>
-          <p style="margin:4px 0 0;font-size:13px;">
-            Novos lançamentos e alterações de resultados estão bloqueados para unidades/turmas inativas.
-          </p>
+        <div class="alert-banner danger" style="margin-bottom:14px;">
+          <span style="color:var(--danger-text);margin-top:1px;">${icon('ban', { size: 17 })}</span>
+          <div>
+            <strong style="color:var(--danger-text);">Escola ou Turma Inativa</strong>
+            <p style="margin:4px 0 0;font-size:13px;">
+              Novos lançamentos e alterações de resultados estão bloqueados para unidades/turmas inativas.
+            </p>
+          </div>
         </div>
       ` : ''}
 
       ${provaBloqueadaEscola ? `
-        <div class="card" style="background:var(--warning-soft);border-color:var(--warning);margin-bottom:14px;">
-          <strong style="color:var(--warning);">🔒 Prova com lançamento bloqueado para escolas (${esc(PROVA_STATUS_LABELS[prova.status] || prova.status)})</strong>
-          <p style="margin:4px 0 0;font-size:13px;">
-            O lançamento e a visualização do gabarito pelas escolas só são liberados quando o administrador altera o status da prova para <strong>Em Correção</strong>.
-          </p>
+        <div class="alert-banner warning" style="margin-bottom:14px;">
+          <span style="color:var(--warning-text);margin-top:1px;">${icon('lock', { size: 17 })}</span>
+          <div>
+            <strong style="color:var(--warning-text);">Prova com lançamento bloqueado para escolas (${esc(PROVA_STATUS_LABELS[prova.status] || prova.status)})</strong>
+            <p style="margin:4px 0 0;font-size:13px;">
+              O lançamento e a visualização do gabarito pelas escolas só são liberados quando o administrador altera o status da prova para <strong>Em Correção</strong>.
+            </p>
+          </div>
         </div>
       ` : ''}
 
@@ -213,13 +220,13 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
               <span class="tabular-nums">${totalLancados} de ${totalAtivos} alunos ativos (${pctColeta}%)</span>
             </div>
             <span class="badge ${isDirectOfficial ? 'badge-success' : 'badge-accent'}">
-              ${isDirectOfficial ? '★ Lançamento Direto em Resultados Oficiais' : '⏳ Envio para Validação SEMED'}
+              ${isDirectOfficial ? `${icon('award', { size: 13 })} Lançamento Direto em Resultados Oficiais` : `${icon('clock', { size: 13 })} Envio para Validação SEMED`}
             </span>
           </div>
           <div class="progress-track">
             <div class="progress-fill" style="width:${pctColeta}%;"></div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;">
+          <div class="segmented-group" style="margin-top:12px;">
             ${[
               ['TODOS', `Todos (${state.alunos.length})`],
               ['PENDENTES', `Pendentes (${Math.max(0, totalAtivos - totalLancados)})`],
@@ -227,7 +234,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
               ['AUSENTES', 'Ausentes / Transf.'],
               ['REJEITADOS', 'Rejeitados SEMED']
             ].map(([code, lbl]) => `
-              <button class="btn btn-sm ${state.filterStatus === code ? 'btn-primary' : ''}" data-filter-st="${code}">${lbl}</button>
+              <button class="segmented-btn ${state.filterStatus === code ? 'active' : ''}" data-filter-st="${code}">${lbl}</button>
             `).join('')}
           </div>
         </div>
@@ -254,11 +261,11 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
                         : r.situacao_prova === 'TRANSFERIDO'
                           ? 'Marcado como <strong>TRANSFERIDO</strong> nesta prova (não bloqueia fechamento nem entra na média).'
                           : isMaskedScore
-                            ? `<strong>🔒 Nota sigilosa</strong> (gabarito oculto) • ${esc(r.origem_correcao)}`
+                            ? `<span class="inline-icon-text">${icon('lock', { size: 13 })} <strong>Nota sigilosa</strong> (gabarito oculto) • ${esc(r.origem_correcao)}</span>`
                             : `Nota: <strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%) • ${esc(r.origem_correcao)}`}
                     </div>
                     ${r.status_validacao === 'REJEITADO' && r.observacao_semed ? `
-                      <div style="margin-top:5px;font-size:12px;color:var(--danger);font-weight:700;">
+                      <div style="margin-top:5px;font-size:12px;color:var(--danger-text);font-weight:700;">
                         Motivo SEMED: ${esc(r.observacao_semed)}
                       </div>
                     ` : ''}
@@ -267,10 +274,10 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
 
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   ${lockedApproved ? `
-                    <span class="badge badge-success">Homologado — somente SEMED/ADM altera</span>
+                    <span class="badge badge-success"><span class="badge-dot"></span>Homologado — somente SEMED/ADM altera</span>
                   ` : canGrade ? `
-                    <button class="btn btn-primary btn-sm" data-act="omr" data-alu="${esc(a.aluno_id)}">📷 Câmera (OMR)</button>
-                    <button class="btn btn-sm" data-act="manual" data-alu="${esc(a.aluno_id)}">✎ Manual</button>
+                    <button class="btn btn-primary btn-sm" data-act="omr" data-alu="${esc(a.aluno_id)}">${icon('camera', { size: 15 })} Câmera (OMR)</button>
+                    <button class="btn btn-sm" data-act="manual" data-alu="${esc(a.aluno_id)}">${icon('edit', { size: 14 })} Manual</button>
                     <button class="btn btn-sm" data-act="ausente" data-alu="${esc(a.aluno_id)}">Ausente</button>
                     <button class="btn btn-sm" data-act="transferido" data-alu="${esc(a.aluno_id)}">Transferido</button>
                   ` : `
@@ -450,15 +457,15 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       <div class="manual-sticky-head">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
           <div>
-            <button class="btn btn-ghost btn-sm" id="man-back-hub" style="padding:0 6px;min-height:30px;">← Voltar à Turma</button>
+            <button class="btn btn-ghost btn-sm" id="man-back-hub" style="padding:0 6px;min-height:30px;">${icon('arrow-left', { size: 14 })} Voltar à Turma</button>
             <div style="font-weight:800;font-size:16px;">${esc(state.currentAluno.nome_completo)}</div>
             <div style="font-size:12px;color:var(--text-secondary);">${esc(prova.titulo)} • ${totalQ} questões (${letters.join('–')})</div>
           </div>
           <div style="text-align:right;">
-            <div class="tabular-nums" style="font-weight:800;font-size:14px;color:${missingCount === 0 ? 'var(--success)' : 'var(--warning)'};">
-              ${filledCount}/${totalQ} preenchidas ${missingCount > 0 ? `(faltam ${missingCount})` : '✓ Completo'}
+            <div class="tabular-nums inline-icon-text" style="font-weight:700;font-size:13.5px;color:${missingCount === 0 ? 'var(--success-text)' : 'var(--warning-text)'};">
+              ${filledCount}/${totalQ} preenchidas ${missingCount > 0 ? `(faltam ${missingCount})` : `${icon('check-circle', { size: 15 })} Completo`}
             </div>
-            ${missingCount > 0 ? `<button class="btn btn-sm" id="btn-jump-pending" style="margin-top:4px;">↓ Próxima pendente</button>` : ''}
+            ${missingCount > 0 ? `<div><button class="btn btn-sm" id="btn-jump-pending" style="margin-top:4px;">${icon('arrow-down', { size: 14 })} Próxima pendente</button></div>` : ''}
           </div>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
@@ -472,15 +479,15 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       </div>
 
       <div class="manual-sticky-foot">
-        <div style="font-size:13px;font-weight:700;color:${missingCount === 0 ? 'var(--success)' : 'var(--warning)'};">
+        <div class="inline-icon-text" style="font-size:13px;font-weight:700;color:${missingCount === 0 ? 'var(--success-text)' : 'var(--warning-text)'};">
           ${missingCount === 0
-            ? '✓ Todas as questões definidas. Pronto para conferir!'
-            : `⚠️ Bloqueado: faltam ${missingCount} questão(ões) para preencher.`}
+            ? `${icon('check-circle', { size: 16 })} Todas as questões definidas. Pronto para conferir!`
+            : `${icon('alert-triangle', { size: 16 })} Bloqueado: faltam ${missingCount} questão(ões) para preencher.`}
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn" id="man-switch-omr">📷 Trocar p/ Câmera</button>
+          <button class="btn" id="man-switch-omr">${icon('camera', { size: 15 })} Trocar p/ Câmera</button>
           <button class="btn ${missingCount === 0 ? 'btn-primary' : 'btn-warning'}" id="man-finish-btn">
-            ${missingCount === 0 ? 'Conferir Resultado →' : `Faltam ${missingCount} questões`}
+            ${missingCount === 0 ? `Conferir Resultado ${icon('arrow-right', { size: 15 })}` : `Faltam ${missingCount} questões`}
           </button>
         </div>
       </div>
@@ -541,7 +548,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
             </p>
           </div>
           <span class="badge ${navigator.onLine ? 'badge-success' : 'badge-warning'}">
-            ${navigator.onLine ? '🟢 Envio Imediato' : '☁ Salvará na Fila Offline'}
+            <span class="badge-dot"></span>${navigator.onLine ? 'Envio Imediato' : 'Salvará na Fila Offline'}
           </span>
         </div>
 
@@ -579,7 +586,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
                     <span style="font-size:11px;color:var(--text-secondary);">Q${am.inicio}–Q${am.fim}</span>
                   </div>
                   <div class="tabular-nums" style="font-size:15px;font-weight:800;margin-top:4px;">
-                    ${am.gabaritoDisponivel ? `${am.acertos}/${am.total_questoes} (${formatNumber(am.aproveitamento_pct, 1)}%)` : '🔒 Sigiloso'}
+                    ${am.gabaritoDisponivel ? `${am.acertos}/${am.total_questoes} (${formatNumber(am.aproveitamento_pct, 1)}%)` : `<span class="inline-icon-text">${icon('lock', { size: 13 })} Sigiloso</span>`}
                   </div>
                   ${am.gabaritoDisponivel ? `<div style="font-size:11px;color:var(--text-secondary);">Nota equiv.: ${formatNumber(am.nota_equivalente)}</div>` : ''}
                 </div>
@@ -590,8 +597,8 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
 
         ${state.currentPreviewUrl ? `
           <details style="margin-bottom:14px;" open>
-            <summary style="cursor:pointer;font-weight:700;font-size:13px;margin-bottom:8px;">
-              🖼️ Folha Retificada pelo OMR (Verde = lida | Amarelo = dúvida | Vermelho = 2+ marcações)
+            <summary style="cursor:pointer;font-weight:700;font-size:13px;margin-bottom:8px;display:inline-flex;align-items:center;gap:6px;">
+              ${icon('image', { size: 15 })} Folha Retificada pelo OMR (Verde = lida | Amarelo = dúvida | Vermelho = 2+ marcações)
             </summary>
             <img src="${state.currentPreviewUrl}" alt="Prévia OMR" style="max-width:300px;width:100%;border-radius:10px;border:1px solid var(--border);" />
           </details>
@@ -611,7 +618,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
               <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}" ${qArea ? `style="border-top:3px solid ${esc(qArea.cor_hex)};"` : ''}>
                 <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
                   <strong class="tabular-nums">Q${String(r.numero).padStart(2, '0')}</strong>
-                  <span style="font-size:11px;">${r.lowConfidence ? '⚠️ Revisar' : (det?.acertou === true ? '✓' : (det?.acertou === false ? '✗' : ''))}</span>
+                  <span class="inline-icon-text" style="font-size:11px;">${r.lowConfidence ? `${icon('alert-triangle', { size: 12 })} Revisar` : (det?.acertou === true ? icon('check', { size: 13 }) : (det?.acertou === false ? icon('x', { size: 13 }) : ''))}</span>
                 </div>
                 ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${esc(qArea.nome)}</div>` : ''}
                 <div style="font-size:15px;font-weight:800;">${esc(r.marcada)}</div>
@@ -623,10 +630,10 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       </div>
 
       <div class="manual-sticky-foot">
-        <button class="btn" id="rev-redo-btn">${state.currentOrigem === 'OMR' ? '📷 Reescanear' : '✎ Voltar e Refazer'}</button>
+        <button class="btn" id="rev-redo-btn">${state.currentOrigem === 'OMR' ? `${icon('camera', { size: 15 })} Reescanear` : `${icon('edit', { size: 14 })} Voltar e Refazer`}</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="rev-save-btn">💾 Salvar</button>
-          <button class="btn btn-success" id="rev-save-next-btn">💾 Salvar e Próximo Aluno →</button>
+          <button class="btn btn-primary" id="rev-save-btn">${icon('save', { size: 15 })} Salvar</button>
+          <button class="btn btn-success" id="rev-save-next-btn">${icon('save', { size: 15 })} Salvar e Próximo Aluno ${icon('arrow-right', { size: 15 })}</button>
         </div>
       </div>
     `;

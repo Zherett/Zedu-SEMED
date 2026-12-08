@@ -77,10 +77,13 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
       font-size: 14px;
     }
     .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
       padding: 10px 18px;
       border-radius: 8px;
       border: 0;
-      background: #3B82F6;
+      background: #4F6EF7;
       color: #fff;
       font-weight: 700;
       cursor: pointer;
@@ -102,7 +105,14 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
 <body>
   <div class="toolbar">
     <span><strong>Modelo Modular ${esc(geom.templateId)}</strong> — Imprima em escala 100% (A4, sem ajustar à página).</span>
-    <button class="btn" onclick="window.print()">🖨️ Imprimir / Salvar PDF A4</button>
+    <button class="btn" onclick="window.print()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="6" y="4" width="12" height="5" rx="1" />
+        <rect x="4" y="9" width="16" height="7" rx="2" />
+        <rect x="7" y="13.5" width="10" height="6.5" rx="1" />
+      </svg>
+      Imprimir / Salvar PDF A4
+    </button>
   </div>
   <div class="a4-sheet">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pageW} ${pageH}" width="210mm" height="297mm">

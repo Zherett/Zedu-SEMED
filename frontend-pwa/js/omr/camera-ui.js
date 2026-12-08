@@ -4,6 +4,7 @@
 // ============================================================================
 
 import { esc, showToast } from '../utils.js';
+import { icon } from '../icons.js';
 import { processOmrSource } from './omr-engine.js';
 
 let activeScannerCleanup = null;
@@ -23,17 +24,17 @@ export function openOmrScanner({ alunoNome, prova, onResult, onSwitchManual, onC
   root.className = 'omr-fullscreen';
   root.innerHTML = `
     <div class="omr-topbar">
-      <button class="btn btn-ghost btn-sm" id="omr-back-btn">← Voltar</button>
+      <button class="btn btn-ghost btn-sm" id="omr-back-btn">${icon('arrow-left', { size: 15 })} Voltar</button>
       <div style="text-align:center;min-width:0;flex:1;">
         <div style="font-weight:800;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(alunoNome)}</div>
-        <div style="font-size:11px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        <div style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
           ${esc(prova.titulo)} • ${prova.total_questoes}Q (${prova.alternativas_qtd === 5 ? 'A–E' : 'A–D'})
         </div>
       </div>
       <div style="display:flex;gap:6px;">
-        <button class="btn btn-sm" id="omr-torch-btn" style="display:none;" title="Lanterna">🔦</button>
+        <button class="btn btn-sm btn-icon" id="omr-torch-btn" style="display:none;" title="Lanterna">${icon('flashlight', { size: 16 })}</button>
         <label class="btn btn-sm" title="Usar foto ou galeria" style="cursor:pointer;">
-          🖼️ Foto
+          ${icon('image', { size: 15 })} Foto
           <input type="file" id="omr-file-input" accept="image/*" capture="environment" style="display:none;" />
         </label>
       </div>
@@ -51,14 +52,14 @@ export function openOmrScanner({ alunoNome, prova, onResult, onSwitchManual, onC
     </div>
 
     <div class="omr-bottombar">
-      <button class="btn btn-sm" id="omr-manual-btn">✎ Manual</button>
+      <button class="btn btn-sm" id="omr-manual-btn">${icon('edit', { size: 14 })} Manual</button>
       <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
         <button class="omr-shutter" id="omr-capture-btn" aria-label="Capturar cartão-resposta"></button>
-        <span id="omr-status-hint" style="font-size:11px;color:var(--text-secondary);font-weight:700;">
+        <span id="omr-status-hint" style="font-size:11px;color:#94A3B8;font-weight:700;">
           Alinhe os 4 marcadores pretos nos cantos
         </span>
       </div>
-      <div style="width:82px;text-align:right;font-size:11px;color:var(--text-secondary);">
+      <div style="width:82px;text-align:right;font-size:11px;color:#94A3B8;">
         A4 • ${esc(prova.layout_cartao_id || '')}
       </div>
     </div>
@@ -90,7 +91,7 @@ export function openOmrScanner({ alunoNome, prova, onResult, onSwitchManual, onC
 
   async function startCamera() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      statusHint.textContent = 'Câmera indisponível neste navegador — use o botão 🖼️ Foto acima.';
+      statusHint.textContent = 'Câmera indisponível neste navegador — use o botão Foto acima.';
       return;
     }
     try {
@@ -123,7 +124,7 @@ export function openOmrScanner({ alunoNome, prova, onResult, onSwitchManual, onC
       statusHint.textContent = 'Câmera pronta — enquadre os 4 cantos e toque para capturar';
     } catch {
       if (disposed) return;
-      statusHint.textContent = 'Permissão da câmera negada — use 🖼️ Foto ou ✎ Manual.';
+      statusHint.textContent = 'Permissão da câmera negada — use Foto ou Manual.';
       showToast('Não foi possível abrir a câmera ao vivo. Use "Foto" ou "Manual".', 'warning');
     }
   }
@@ -159,7 +160,7 @@ export function openOmrScanner({ alunoNome, prova, onResult, onSwitchManual, onC
 
   root.querySelector('#omr-capture-btn').addEventListener('click', () => {
     if (!videoEl.videoWidth) {
-      showToast('Câmera não iniciada. Utilize o botão 🖼️ Foto.', 'warning');
+      showToast('Câmera não iniciada. Utilize o botão Foto.', 'warning');
       return;
     }
     handleCaptureElement(videoEl);

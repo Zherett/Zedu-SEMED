@@ -5,6 +5,7 @@
 
 import { apiCall } from '../api.js';
 import { PERFIS } from '../config.js';
+import { icon } from '../icons.js';
 import { esc, exportToCsv, formatDateTime, openModal, safeJsonParse, showToast } from '../utils.js';
 
 const ACOES_AUDITORIA = [
@@ -92,8 +93,8 @@ export async function renderAuditoriaView(container, ctx) {
           <input class="input" id="aud-busca" value="${esc(filtros.busca)}" placeholder="Palavra-chave..." />
         </div>
         <div style="display:flex;gap:8px;">
-          <button class="btn btn-primary" id="aud-filtrar">Filtrar</button>
-          <button class="btn" id="aud-csv">⬇ CSV</button>
+          <button class="btn btn-primary" id="aud-filtrar">${icon('search', { size: 15 })} Filtrar</button>
+          <button class="btn" id="aud-csv">${icon('download', { size: 15 })} CSV</button>
         </div>
       </div>
 
@@ -161,9 +162,9 @@ export async function renderAuditoriaView(container, ctx) {
 
       const pager = container.querySelector('#aud-pager');
       pager.innerHTML = `
-        <button class="btn btn-sm" id="aud-prev" ${res.pagina <= 1 ? 'disabled' : ''}>← Anterior</button>
+        <button class="btn btn-sm" id="aud-prev" ${res.pagina <= 1 ? 'disabled' : ''}>${icon('arrow-left', { size: 14 })} Anterior</button>
         <span class="tabular-nums" style="font-size:12.5px;font-weight:700;">${res.pagina} / ${totalPages}</span>
-        <button class="btn btn-sm" id="aud-next" ${res.pagina >= totalPages ? 'disabled' : ''}>Próxima →</button>
+        <button class="btn btn-sm" id="aud-next" ${res.pagina >= totalPages ? 'disabled' : ''}>Próxima ${icon('arrow-right', { size: 14 })}</button>
       `;
       pager.querySelector('#aud-prev')?.addEventListener('click', () => {
         if (filtros.pagina > 1) {

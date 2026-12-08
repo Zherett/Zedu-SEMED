@@ -5,6 +5,7 @@
 
 import { apiCall } from '../api.js';
 import { PERFIS, getSerieLabel } from '../config.js';
+import { icon } from '../icons.js';
 import {
   badgeForColeta, badgeForOficial, badgeForValidation, calcularMetricasPorArea,
   esc, formatNumber, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
@@ -87,7 +88,7 @@ export async function renderValidacaoView(container, ctx) {
             </select>
           </div>
         ` : ''}
-        <button class="btn" id="val-reload-btn">↻ Atualizar</button>
+        <button class="btn" id="val-reload-btn">${icon('refresh', { size: 15 })} Atualizar</button>
       </div>
 
       ${groups.length === 0 ? `
@@ -109,7 +110,7 @@ export async function renderValidacaoView(container, ctx) {
                 <button class="turma-queue-item ${g.key === selectedGroupKey ? 'active' : ''}" data-grp="${esc(g.key)}">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%;">
                     <strong>${esc(trmObj?.nome_turma || g.turma_id)}</strong>
-                    ${g.pendentes > 0 ? `<span class="badge badge-warning">${g.pendentes} pend.</span>` : (g.rejeitados > 0 ? `<span class="badge badge-danger">${g.rejeitados} rej.</span>` : `<span class="badge badge-success">✓ OK</span>`)}
+                    ${g.pendentes > 0 ? `<span class="badge badge-warning"><span class="badge-dot"></span>${g.pendentes} pend.</span>` : (g.rejeitados > 0 ? `<span class="badge badge-danger"><span class="badge-dot"></span>${g.rejeitados} rej.</span>` : `<span class="badge badge-success"><span class="badge-dot"></span>OK</span>`)}
                   </div>
                   <div style="font-size:12px;color:var(--text-secondary);">${esc(escObj?.nome_escola || g.escola_id)}</div>
                   <div style="font-size:11.5px;color:var(--text-secondary);">${esc(prvObj?.titulo || g.prova_id)}</div>
@@ -192,7 +193,7 @@ export async function renderValidacaoView(container, ctx) {
               : `
                 <div style="font-size:13px;margin-bottom:12px;color:var(--text-secondary);">
                   ${isMasked
-                    ? `<span class="badge badge-warning">🔒 Gabarito sigiloso (prova em aplicação)</span> • Em Branco: <strong>${esc(rec.em_branco)}</strong> • Anuladas: <strong>${esc(rec.anuladas)}</strong>`
+                    ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Gabarito sigiloso (prova em aplicação)</span> • Em Branco: <strong>${esc(rec.em_branco)}</strong> • Anuladas: <strong>${esc(rec.anuladas)}</strong>`
                     : `Acertos: <strong>${esc(rec.acertos)}</strong> • Erros: <strong>${esc(rec.erros)}</strong> • Em Branco: <strong>${esc(rec.em_branco)}</strong> • Anuladas: <strong>${esc(rec.anuladas)}</strong> • Nota: <strong>${formatNumber(rec.nota)}</strong> (${formatNumber(rec.aproveitamento_pct, 1)}%)`}
                 </div>
                 ${areaMetrics.length > 1 ? `
@@ -213,7 +214,7 @@ export async function renderValidacaoView(container, ctx) {
                       <div class="review-chip ${cls}" style="cursor:default;${qArea ? `border-top:3px solid ${esc(qArea.cor_hex)};` : ''}">
                         <div style="display:flex;justify-content:space-between;width:100%;">
                           <strong class="tabular-nums">Q${String(q.numero).padStart(2, '0')}</strong>
-                          <span>${q.acertou === true ? '✓' : (q.acertou === false ? '✗' : '')}</span>
+                          <span>${q.acertou === true ? icon('check', { size: 13 }) : (q.acertou === false ? icon('x', { size: 13 }) : '')}</span>
                         </div>
                         ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(qArea.nome)}</div>` : ''}
                         <div style="font-weight:800;">${esc(q.marcada)}</div>
@@ -254,9 +255,12 @@ export async function renderValidacaoView(container, ctx) {
             title: jaAprovado ? 'Estornar e Rejeitar Resultado Oficial' : 'Rejeitar Resultado Enviado',
             bodyHtml: `
               ${jaAprovado ? `
-                <div class="card" style="background:var(--danger-soft);border-color:var(--danger);padding:10px;margin-bottom:12px;">
-                  <strong style="color:var(--danger);font-size:12.5px;">⚠️ Atenção: este registro já está em Resultados Oficiais!</strong>
-                  <p style="margin:4px 0 0;font-size:12.5px;">Confirmar a rejeição removerá (estornará) automaticamente este aluno de <strong>Resultados_Oficiais</strong> e devolverá à escola com log de auditoria.</p>
+                <div class="alert-banner danger" style="margin-bottom:12px;">
+                  <span style="color:var(--danger-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+                  <div>
+                    <strong style="color:var(--danger-text);font-size:12.5px;">Atenção: este registro já está em Resultados Oficiais!</strong>
+                    <p style="margin:4px 0 0;font-size:12.5px;">Confirmar a rejeição removerá (estornará) automaticamente este aluno de <strong>Resultados_Oficiais</strong> e devolverá à escola com log de auditoria.</p>
+                  </div>
                 </div>
               ` : ''}
               <p style="margin-top:0;font-size:13px;color:var(--text-secondary);">
@@ -332,7 +336,7 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
         <p class="card-subtitle">${esc(prvObj?.titulo || group.prova_id)} • ${group.itens.length} envio(s) • ${group.ausentes} ausente(s)/transf.</p>
       </div>
       ${isApprover && group.pendentes > 0 ? `
-        <button class="btn btn-success" id="btn-approve-turma">✓ Aprovar Turma Inteira (${group.pendentes})</button>
+        <button class="btn btn-success" id="btn-approve-turma">${icon('check', { size: 15 })} Aprovar Turma Inteira (${group.pendentes})</button>
       ` : ''}
     </div>
 
@@ -385,13 +389,13 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
                   ${r.situacao_prova !== 'PRESENTE'
                     ? '-'
                     : isMasked
-                      ? '<span class="badge badge-warning">🔒 Sigiloso</span>'
+                      ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Sigiloso</span>`
                       : `<strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%)`}
                 </td>
                 <td>${badgeForValidation(r.status_validacao)}</td>
                 <td>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button class="btn btn-sm" data-inspect-res="${esc(r.registro_id)}" title="Ver marcações questão a questão">👁️ Respostas</button>
+                    <button class="btn btn-sm" data-inspect-res="${esc(r.registro_id)}" title="Ver marcações questão a questão">${icon('eye', { size: 14 })} Respostas</button>
                     ${isApprover ? `
                       ${r.status_validacao !== 'APROVADO' ? `<button class="btn btn-sm btn-success" data-approve-one="${esc(r.registro_id)}">Aprovar</button>` : ''}
                       ${r.status_validacao !== 'REJEITADO' ? `<button class="btn btn-sm btn-danger" data-reject-one="${esc(r.registro_id)}">${r.status_validacao === 'APROVADO' ? 'Estornar/Rejeitar' : 'Rejeitar'}</button>` : ''}

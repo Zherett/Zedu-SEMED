@@ -4,6 +4,7 @@
 
 import { apiCall, saveSession } from '../api.js';
 import { getApiUrl, setApiUrl } from '../config.js';
+import { icon } from '../icons.js';
 import { esc, openModal, showToast } from '../utils.js';
 
 export function renderLoginView(container, { onLoginSuccess }) {
@@ -20,15 +21,18 @@ export function renderLoginView(container, { onLoginSuccess }) {
               <span class="brand-sub">Monitoramento de Provas Municipais</span>
             </div>
           </div>
-          <button class="btn btn-ghost btn-icon" id="btn-config-api" title="Configurar URL da API Apps Script">⚙️</button>
+          <button class="btn btn-ghost btn-icon" id="btn-config-api" title="Configurar URL da API Apps Script">${icon('settings', { size: 18 })}</button>
         </div>
 
         ${!apiUrl ? `
-          <div class="card" style="background:var(--warning-soft);border-color:var(--warning);padding:12px;margin-bottom:16px;">
-            <strong style="color:var(--warning);font-size:13px;">Configuração inicial necessária</strong>
-            <p style="margin:4px 0 0;font-size:12.5px;">
-              Clique no ícone <strong>⚙️</strong> acima (ou edite <code>js/config.js</code>) para informar a URL <code>/exec</code> do Google Apps Script.
-            </p>
+          <div class="alert-banner warning" style="margin-bottom:16px;">
+            <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+            <div>
+              <strong style="color:var(--warning-text);font-size:13px;">Configuração inicial necessária</strong>
+              <p style="margin:4px 0 0;font-size:12.5px;">
+                Clique no ícone de <strong>Configurações</strong> acima (ou edite <code>js/config.js</code>) para informar a URL <code>/exec</code> do Google Apps Script.
+              </p>
+            </div>
           </div>
         ` : ''}
 
@@ -46,9 +50,9 @@ export function renderLoginView(container, { onLoginSuccess }) {
           </button>
         </form>
 
-        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span>🔒 Sessão assinada HMAC-SHA256</span>
-          <span>${navigator.onLine ? '🟢 Online' : '🔴 Offline'}</span>
+        <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);font-size:12px;color:var(--text-secondary);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="inline-icon-text">${icon('lock', { size: 13 })} Sessão assinada HMAC-SHA256</span>
+          <span class="inline-icon-text"><span class="status-dot ${navigator.onLine ? '' : 'offline'}"></span> ${navigator.onLine ? 'Online' : 'Offline'}</span>
         </div>
       </div>
     </div>

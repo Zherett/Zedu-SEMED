@@ -11,6 +11,7 @@ import {
   countOtherUsersQueue, listSyncQueue
 } from './offline-db.js';
 import { closeActiveOmrScanner } from './omr/camera-ui.js';
+import { icon } from './icons.js';
 import { closeActiveModal, esc, openModal, showToast } from './utils.js';
 import { renderAlunosView } from './views/alunos.js';
 import { renderAuditoriaView } from './views/auditoria.js';
@@ -31,25 +32,27 @@ const appState = {
   sidebarCollapsed: localStorage.getItem('semed_sidebar_collapsed') === '1',
   mobileDrawerOpen: false,
   pendingSyncCount: 0,
-  theme: localStorage.getItem('semed_theme') || 'dark'
+  theme: localStorage.getItem('semed_theme') || 'light'
 };
 
 function applyTheme(theme) {
-  appState.theme = theme === 'light' ? 'light' : 'dark';
+  appState.theme = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', appState.theme);
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) metaTheme.setAttribute('content', appState.theme === 'dark' ? '#0B111E' : '#FFFFFF');
   localStorage.setItem('semed_theme', appState.theme);
 }
 
 function getRoutesForRole(perfil) {
   const all = [
-    { id: 'dashboard', label: 'Painel & Relatórios', short: 'Painel', icon: '📊', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
-    { id: 'correcao', label: 'Corrigir Provas', short: 'Corrigir', icon: '📷', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
-    { id: 'validacao', label: perfil === PERFIS.ESCOLA ? 'Envios & Rejeições' : 'Validar Envios', short: perfil === PERFIS.ESCOLA ? 'Envios' : 'Aprovar', icon: '✅', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
-    { id: 'alunos', label: 'Alunos', short: 'Alunos', icon: '🎓', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
-    { id: 'cadastros', label: perfil === PERFIS.ADM ? 'Cadastros & Provas' : 'Acessos & Provas', short: 'Gestão', icon: '🗂️', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED] },
-    { id: 'sync', label: 'Fila Offline', short: 'Offline', icon: '☁️', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
+    { id: 'dashboard', label: 'Painel & Relatórios', short: 'Painel', icon: 'chart-bar', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
+    { id: 'correcao', label: 'Corrigir Provas', short: 'Corrigir', icon: 'camera', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
+    { id: 'validacao', label: perfil === PERFIS.ESCOLA ? 'Envios & Rejeições' : 'Validar Envios', short: perfil === PERFIS.ESCOLA ? 'Envios' : 'Aprovar', icon: 'check-circle', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
+    { id: 'alunos', label: 'Alunos', short: 'Alunos', icon: 'graduation', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
+    { id: 'cadastros', label: perfil === PERFIS.ADM ? 'Cadastros & Provas' : 'Acessos & Provas', short: 'Gestão', icon: 'folder', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED] },
+    { id: 'sync', label: 'Fila Offline', short: 'Offline', icon: 'cloud-sync', roles: [PERFIS.ADM, PERFIS.TECNICO_SEMED, PERFIS.ESCOLA] },
     // Regra estrita confirmada: Auditoria visível SOMENTE para ADM
-    { id: 'auditoria', label: 'Auditoria (Logs)', short: 'Logs', icon: '🛡️', roles: [PERFIS.ADM] }
+    { id: 'auditoria', label: 'Auditoria (Logs)', short: 'Logs', icon: 'shield', roles: [PERFIS.ADM] }
   ];
   return all.filter((r) => r.roles.includes(perfil));
 }
@@ -152,14 +155,18 @@ async function requestLogout() {
     title: 'Encerrar Sessão',
     bodyHtml: `
       ${appState.pendingSyncCount > 0 ? `
-        <div class="card" style="background:var(--warning-soft);border-color:var(--warning);padding:12px;margin-bottom:12px;">
-          <strong style="color:var(--warning);">⚠️ Existem ${appState.pendingSyncCount} correção(ões) na sua fila offline!</strong>
-          <p style="margin:4px 0 0;font-size:12.5px;">Se você limpar seu cache local agora, essas correções não enviadas serão perdidas.</p>
+        <div class="alert-banner warning" style="margin-bottom:12px;">
+          <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+          <div>
+            <strong style="color:var(--warning-text);">Existem ${appState.pendingSyncCount} correção(ões) na sua fila offline!</strong>
+            <p style="margin:4px 0 0;font-size:12.5px;">Se você limpar seu cache local agora, essas correções não enviadas serão perdidas.</p>
+          </div>
         </div>
       ` : ''}
       ${othersPending > 0 ? `
-        <div class="card" style="background:var(--accent-soft);border-color:var(--accent);padding:10px;margin-bottom:12px;font-size:12.5px;">
-          ℹ️ Há ${othersPending} registro(s) offline de outro usuário neste aparelho (serão preservados isoladamente).
+        <div class="alert-banner info" style="margin-bottom:12px;font-size:12.5px;">
+          <span style="color:var(--accent);margin-top:1px;">${icon('info', { size: 16 })}</span>
+          <span>Há ${othersPending} registro(s) offline de outro usuário neste aparelho (serão preservados isoladamente).</span>
         </div>
       ` : ''}
       <p style="margin-top:0;font-size:13.5px;color:var(--text-secondary);">
@@ -248,14 +255,15 @@ async function renderShell() {
             </div>
           </div>
           <button class="btn btn-ghost btn-icon desktop-collapse-btn" id="btn-toggle-sidebar" title="Recolher/Expandir menu">
-            ${appState.sidebarCollapsed ? '»' : '«'}
+            ${icon(appState.sidebarCollapsed ? 'panel-right' : 'panel-left', { size: 17 })}
           </button>
         </div>
 
         <nav class="sidebar-nav">
+          <div class="sidebar-section-label">Navegação</div>
           ${routes.map((r) => `
             <button class="nav-item ${r.id === appState.route ? 'active' : ''}" data-nav="${r.id}" title="${esc(r.label)}">
-              <span class="nav-icon">${r.icon}</span>
+              <span class="nav-icon">${icon(r.icon, { size: 18 })}</span>
               <span class="nav-label">${esc(r.label)}</span>
               ${r.id === 'sync' ? `<span class="nav-badge" id="sidebar-sync-badge" style="display:${appState.pendingSyncCount > 0 ? 'inline-flex' : 'none'};">${appState.pendingSyncCount}</span>` : ''}
             </button>
@@ -270,20 +278,26 @@ async function renderShell() {
               <div class="sidebar-user-role">${esc(PERFIL_LABELS[appState.user.perfil] || appState.user.perfil)}</div>
             </div>
           </div>
-          <button class="btn btn-sm" id="btn-logout-sidebar" style="width:100%;">Sair</button>
+          <button class="btn btn-sm" id="btn-logout-sidebar" style="width:100%;" title="Encerrar sessão">
+            ${icon('logout', { size: 15 })}
+            <span class="btn-logout-label">Sair</span>
+          </button>
         </div>
       </aside>
 
       <div class="main-wrap">
         <header class="topbar">
           <div class="topbar-left">
-            <button class="btn btn-ghost btn-icon mobile-menu-btn" id="btn-mobile-drawer" aria-label="Abrir menu">☰</button>
-            <h1 class="page-title">${currentRouteObj.icon} ${esc(currentRouteObj.label)}</h1>
+            <button class="btn btn-ghost btn-icon mobile-menu-btn" id="btn-mobile-drawer" aria-label="Abrir menu">${icon('menu', { size: 19 })}</button>
+            <h1 class="page-title">
+              <span class="page-title-icon">${icon(currentRouteObj.icon, { size: 15 })}</span>
+              <span>${esc(currentRouteObj.label)}</span>
+            </h1>
           </div>
           <div class="topbar-right">
             <button class="sync-pill" id="topbar-sync-pill" title="Abrir fila offline e sincronização"></button>
-            <button class="btn btn-ghost btn-icon" id="btn-toggle-theme" title="Alternar Modo Escuro / Modo Claro Diurno">
-              ${appState.theme === 'dark' ? '☀️' : '🌙'}
+            <button class="btn btn-ghost btn-icon" id="btn-toggle-theme" title="Alternar Modo Claro / Modo Escuro">
+              ${icon(appState.theme === 'dark' ? 'sun' : 'moon', { size: 17 })}
             </button>
           </div>
         </header>
@@ -294,7 +308,7 @@ async function renderShell() {
       <nav class="bottom-nav" aria-label="Atalhos mobile">
         ${bottomRoutes.map((r) => `
           <button class="bottom-nav-btn ${r.id === appState.route ? 'active' : ''}" data-nav="${r.id}">
-            <span class="b-icon">${r.icon}</span>
+            <span class="b-icon">${icon(r.icon, { size: 19 })}</span>
             <span>${esc(r.short)}</span>
           </button>
         `).join('')}
@@ -308,7 +322,7 @@ async function renderShell() {
     appState.sidebarCollapsed = !appState.sidebarCollapsed;
     localStorage.setItem('semed_sidebar_collapsed', appState.sidebarCollapsed ? '1' : '0');
     document.getElementById('app-shell')?.classList.toggle('sidebar-collapsed', appState.sidebarCollapsed);
-    document.getElementById('btn-toggle-sidebar').textContent = appState.sidebarCollapsed ? '»' : '«';
+    document.getElementById('btn-toggle-sidebar').innerHTML = icon(appState.sidebarCollapsed ? 'panel-right' : 'panel-left', { size: 17 });
   });
 
   document.getElementById('btn-mobile-drawer')?.addEventListener('click', () => {
@@ -331,7 +345,7 @@ async function renderShell() {
   // Alterna tema sem remontar o shell, preservando preenchimentos em andamento
   document.getElementById('btn-toggle-theme')?.addEventListener('click', (ev) => {
     applyTheme(appState.theme === 'dark' ? 'light' : 'dark');
-    ev.currentTarget.textContent = appState.theme === 'dark' ? '☀️' : '🌙';
+    ev.currentTarget.innerHTML = icon(appState.theme === 'dark' ? 'sun' : 'moon', { size: 17 });
   });
 
   const viewSlot = document.getElementById('view-slot');

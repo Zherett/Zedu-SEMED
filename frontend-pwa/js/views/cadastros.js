@@ -12,6 +12,7 @@ import {
   getAlternativesForCount, getSerieLabel
 } from '../config.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
+import { icon } from '../icons.js';
 import {
   MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatDateTime,
   getProvaAreas, openModal, safeJsonParse, showToast,
@@ -25,16 +26,16 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
 
   const availableTabs = isAdm
     ? [
-        { id: 'provas', label: '📝 Provas & Gabaritos' },
-        { id: 'materias', label: '📖 Matérias' },
-        { id: 'escolas', label: '🏫 Escolas' },
-        { id: 'turmas', label: '📚 Turmas' },
-        { id: 'usuarios', label: '👥 Usuários' }
+        { id: 'provas', icon: 'file-text', label: 'Provas & Gabaritos' },
+        { id: 'materias', icon: 'book', label: 'Matérias' },
+        { id: 'escolas', icon: 'school', label: 'Escolas' },
+        { id: 'turmas', icon: 'layers', label: 'Turmas' },
+        { id: 'usuarios', icon: 'users', label: 'Usuários' }
       ]
     : [
-        { id: 'usuarios', label: '👥 Acessos Escolares' },
-        { id: 'provas', label: '📝 Provas (Consulta / Cartão A4)' },
-        { id: 'escolas', label: '🏫 Escolas (Consulta)' }
+        { id: 'usuarios', icon: 'users', label: 'Acessos Escolares' },
+        { id: 'provas', icon: 'file-text', label: 'Provas (Consulta / Cartão A4)' },
+        { id: 'escolas', icon: 'school', label: 'Escolas (Consulta)' }
       ];
 
   let activeTab = availableTabs.some((t) => t.id === initialTab) ? initialTab : availableTabs[0].id;
@@ -44,7 +45,7 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
     container.innerHTML = `
       <div class="tabs">
         ${availableTabs.map((t) => `
-          <button class="tab-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}">${t.label}</button>
+          <button class="tab-btn ${t.id === activeTab ? 'active' : ''}" data-tab="${t.id}">${icon(t.icon, { size: 15 })} ${esc(t.label)}</button>
         `).join('')}
       </div>
       <div id="cadastros-tab-body"></div>
@@ -78,7 +79,7 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
           <h3 class="card-title">Provas e Gabaritos</h3>
           <p class="card-subtitle">Suporta provas de matéria única ou multidisciplinares com intervalos por matéria (padrão: 4 alt. A–D e 20 questões).</p>
         </div>
-        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-prova">+ Nova Prova</button>` : ''}
+        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-prova">${icon('plus', { size: 15 })} Nova Prova</button>` : ''}
       </div>
 
       <div class="table-wrap">
@@ -118,10 +119,10 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
                     <div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">Layout ${esc(p.layout_cartao_id)}</div>
                   </td>
                   <td class="tabular-nums">${esc(p.nota_maxima)}</td>
-                  <td><span class="badge ${p.status === 'EM_CORRECAO' ? 'badge-success' : (p.status === 'ENCERRADA' ? 'badge-neutral' : 'badge-warning')}">${esc(PROVA_STATUS_LABELS[p.status] || p.status)}</span></td>
+                  <td><span class="badge ${p.status === 'EM_CORRECAO' ? 'badge-success' : (p.status === 'ENCERRADA' ? 'badge-neutral' : 'badge-warning')}"><span class="badge-dot"></span>${esc(PROVA_STATUS_LABELS[p.status] || p.status)}</span></td>
                   <td>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                      <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">🖨️ Cartão A4</button>
+                      <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">${icon('printer', { size: 14 })} Cartão A4</button>
                       ${canEdit ? `<button class="btn btn-sm" data-edit-prova="${esc(p.prova_id)}">Editar</button>` : ''}
                     </div>
                   </td>
@@ -158,7 +159,7 @@ function renderMateriasTab(body, ctx, canEdit, rerender) {
           <h3 class="card-title">Matérias / Áreas de Conhecimento</h3>
           <p class="card-subtitle">Base padrão: Português e Matemática. Cadastre outras matérias (Arte, Educação Física, Ciências, etc.) para usar em provas multidisciplinares.</p>
         </div>
-        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-materia">+ Nova Matéria</button>` : ''}
+        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-materia">${icon('plus', { size: 15 })} Nova Matéria</button>` : ''}
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -173,7 +174,7 @@ function renderMateriasTab(body, ctx, canEdit, rerender) {
                   <span style="display:inline-block;width:22px;height:22px;border-radius:6px;background:${esc(m.cor_hex || '#3B82F6')};border:1px solid var(--border-strong);"></span>
                 </td>
                 <td><strong>${esc(m.nome)}</strong><div style="font-size:11px;color:var(--text-secondary);">${esc(m.materia_id)}</div></td>
-                <td><span class="badge ${m.ativa === false || m.ativa === 'false' ? 'badge-danger' : 'badge-success'}">${m.ativa === false || m.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
+                <td><span class="badge ${m.ativa === false || m.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${m.ativa === false || m.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
                 ${canEdit ? `<td><button class="btn btn-sm" data-edit-mat="${esc(m.materia_id)}">Editar</button></td>` : ''}
               </tr>
             `).join('')}
@@ -490,8 +491,8 @@ function openProvaModal(prova, ctx, rerender) {
 
         const buildErrorHtml = (valObj) => (!valObj.valid
           ? `
-            <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--danger-soft);border:1px solid var(--danger);font-size:12.5px;color:var(--danger);font-weight:600;">
-              ${valObj.errors.map((e) => `<div>⚠️ ${esc(e)}</div>`).join('')}
+            <div class="alert-banner danger" style="margin-top:8px;flex-direction:column;gap:4px;font-size:12.5px;color:var(--danger-text);font-weight:600;">
+              ${valObj.errors.map((e) => `<div class="inline-icon-text">${icon('alert-triangle', { size: 14 })} <span>${esc(e)}</span></div>`).join('')}
             </div>
           `
           : '');
@@ -499,7 +500,7 @@ function openProvaModal(prova, ctx, rerender) {
         areasSlot.innerHTML = `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
             <strong style="font-size:13.5px;">Matérias / Áreas da Prova *</strong>
-            <button type="button" class="btn btn-sm" id="btn-toggle-quick-mat">${showQuickAddMateria ? 'Fechar' : '+ Nova Matéria'}</button>
+            <button type="button" class="btn btn-sm" id="btn-toggle-quick-mat">${showQuickAddMateria ? 'Fechar' : `${icon('plus', { size: 14 })} Nova Matéria`}</button>
           </div>
 
           ${showQuickAddMateria ? `
@@ -521,9 +522,9 @@ function openProvaModal(prova, ctx, rerender) {
               const checked = selectedAreas.some((a) => isSameArea(a, m));
               return `
                 <button type="button" class="btn btn-sm" data-toggle-mat="${idx}"
-                  style="${checked ? `background:${esc(m.cor_hex || '#3B82F6')};border-color:${esc(m.cor_hex || '#3B82F6')};color:#fff;` : ''}">
-                  <span style="width:8px;height:8px;border-radius:50%;background:${checked ? '#fff' : esc(m.cor_hex || '#3B82F6')};display:inline-block;"></span>
-                  ${esc(m.nome)}${checked ? ' ✓' : ''}
+                  style="${checked ? `background:${esc(m.cor_hex || '#4F6EF7')};border-color:${esc(m.cor_hex || '#4F6EF7')};color:#fff;` : ''}">
+                  <span style="width:8px;height:8px;border-radius:50%;background:${checked ? '#fff' : esc(m.cor_hex || '#4F6EF7')};display:inline-block;"></span>
+                  <span>${esc(m.nome)}</span>${checked ? icon('check', { size: 13 }) : ''}
                 </button>
               `;
             }).join('')}
@@ -539,7 +540,7 @@ function openProvaModal(prova, ctx, rerender) {
             <div id="areas-interval-box" style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid ${validation.valid ? 'var(--border-strong)' : 'var(--danger)'};">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                 <span style="font-size:12.5px;font-weight:700;">Intervalos de Questões (${selectedAreas.length} matérias • Total: ${totalQuestoes}Q)</span>
-                <button type="button" class="btn btn-sm" id="btn-auto-split-areas">⚡ Dividir igualmente</button>
+                <button type="button" class="btn btn-sm" id="btn-auto-split-areas">${icon('spark', { size: 14 })} Dividir igualmente</button>
               </div>
               <div style="display:grid;gap:8px;">
                 ${selectedAreas.map((a, idx) => {
@@ -789,7 +790,7 @@ function renderEscolasTab(body, ctx, canEdit, rerender) {
           <h3 class="card-title">Escolas da Rede Municipal</h3>
           <p class="card-subtitle">${escolas.length} escola(s) cadastrada(s).</p>
         </div>
-        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-escola">+ Nova Escola</button>` : ''}
+        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-escola">${icon('plus', { size: 15 })} Nova Escola</button>` : ''}
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -802,8 +803,8 @@ function renderEscolasTab(body, ctx, canEdit, rerender) {
               <tr>
                 <td><strong>${esc(e.nome_escola)}</strong></td>
                 <td class="tabular-nums">${esc(e.inep || '-')}</td>
-                <td><span class="badge ${e.zona === 'RURAL' ? 'badge-warning' : 'badge-accent'}">${esc(e.zona || 'URBANA')}</span></td>
-                <td><span class="badge ${e.ativa === false || e.ativa === 'false' ? 'badge-danger' : 'badge-success'}">${e.ativa === false || e.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
+                <td><span class="badge ${e.zona === 'RURAL' ? 'badge-warning' : 'badge-accent'}"><span class="badge-dot"></span>${esc(e.zona || 'URBANA')}</span></td>
+                <td><span class="badge ${e.ativa === false || e.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${e.ativa === false || e.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
                 ${canEdit ? `<td><button class="btn btn-sm" data-edit-escola="${esc(e.escola_id)}">Editar</button></td>` : ''}
               </tr>
             `).join('')}
@@ -890,7 +891,7 @@ function renderTurmasTab(body, ctx, canEdit, rerender) {
           <h3 class="card-title">Turmas</h3>
           <p class="card-subtitle">${turmas.length} turma(s) cadastrada(s).</p>
         </div>
-        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-turma">+ Nova Turma</button>` : ''}
+        ${canEdit ? `<button class="btn btn-primary" id="btn-nova-turma">${icon('plus', { size: 15 })} Nova Turma</button>` : ''}
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -904,7 +905,7 @@ function renderTurmasTab(body, ctx, canEdit, rerender) {
                 <td><strong>${esc(t.nome_turma)}</strong></td>
                 <td>${esc(t.turno)}</td>
                 <td class="tabular-nums">${esc(t.ano_letivo)}</td>
-                <td><span class="badge ${t.ativa === false || t.ativa === 'false' ? 'badge-danger' : 'badge-success'}">${t.ativa === false || t.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
+                <td><span class="badge ${t.ativa === false || t.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${t.ativa === false || t.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
                 ${canEdit ? `<td><button class="btn btn-sm" data-edit-turma="${esc(t.turma_id)}">Editar</button></td>` : ''}
               </tr>
             `).join('')}
@@ -1016,7 +1017,7 @@ async function renderUsuariosTab(body, ctx, canManage, cache, setCache, rerender
           <h3 class="card-title">${isAdm ? 'Gestão de Usuários (Todos os Perfis)' : 'Gestão de Acessos Escolares (Perfil ESCOLA)'}</h3>
           <p class="card-subtitle">${usuarios.length} usuário(s) encontrado(s).</p>
         </div>
-        ${canManage ? `<button class="btn btn-primary" id="btn-novo-usr">+ Novo Usuário</button>` : ''}
+        ${canManage ? `<button class="btn btn-primary" id="btn-novo-usr">${icon('plus', { size: 15 })} Novo Usuário</button>` : ''}
       </div>
       <div class="table-wrap">
         <table class="data-table">
@@ -1027,12 +1028,12 @@ async function renderUsuariosTab(body, ctx, canManage, cache, setCache, rerender
                 <td><strong>${esc(u.nome)}</strong><div style="font-size:12px;color:var(--text-secondary);">${esc(u.login)}</div></td>
                 <td><span class="badge ${u.perfil === 'ADM' ? 'badge-danger' : (u.perfil === 'TECNICO_SEMED' ? 'badge-accent' : 'badge-neutral')}">${esc(PERFIL_LABELS[u.perfil] || u.perfil)}</span></td>
                 <td>${esc(u.escola_id ? (escMap.get(u.escola_id) || u.escola_id) : 'Rede Municipal')}</td>
-                <td><span class="badge ${u.ativo ? 'badge-success' : 'badge-danger'}">${u.ativo ? 'Ativo' : 'Inativo'}</span></td>
+                <td><span class="badge ${u.ativo ? 'badge-success' : 'badge-danger'}"><span class="badge-dot"></span>${u.ativo ? 'Ativo' : 'Inativo'}</span></td>
                 <td class="tabular-nums" style="font-size:12px;">${esc(formatDateTime(u.ultimo_acesso))}</td>
                 <td>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button class="btn btn-sm" data-edit-usr="${esc(u.usuario_id)}">Editar</button>
-                    <button class="btn btn-sm" data-reset-usr="${esc(u.usuario_id)}">🔑 Reset Senha</button>
+                    <button class="btn btn-sm" data-reset-usr="${esc(u.usuario_id)}">${icon('key', { size: 14 })} Reset Senha</button>
                   </div>
                 </td>
               </tr>

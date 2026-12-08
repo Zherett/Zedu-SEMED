@@ -5,6 +5,7 @@
 
 import { apiCall } from '../api.js';
 import { PERFIS, getSerieLabel } from '../config.js';
+import { icon } from '../icons.js';
 import { calculateNameSimilarity, esc, normalizeName, openModal, showToast } from '../utils.js';
 
 export async function renderAlunosView(container, ctx) {
@@ -69,7 +70,7 @@ export async function renderAlunosView(container, ctx) {
                 <td style="font-size:12px;color:var(--text-secondary);">${esc(a.nome_normalizado)}</td>
                 <td>
                   <span class="badge ${a.situacao_matricula === 'ATIVO' ? 'badge-success' : (a.situacao_matricula === 'TRANSFERIDO' ? 'badge-warning' : 'badge-neutral')}">
-                    ${esc(a.situacao_matricula)}
+                    <span class="badge-dot"></span>${esc(a.situacao_matricula)}
                   </span>
                 </td>
                 ${canEdit ? `
@@ -153,10 +154,10 @@ export async function renderAlunosView(container, ctx) {
         </div>
         ${canAddToSelection ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-primary" id="btn-novo-aluno">+ Novo Aluno</button>
-            <button class="btn" id="btn-import-alunos">📋 Importar Lista</button>
+            <button class="btn btn-primary" id="btn-novo-aluno">${icon('plus', { size: 15 })} Novo Aluno</button>
+            <button class="btn" id="btn-import-alunos">${icon('clipboard', { size: 15 })} Importar Lista</button>
           </div>
-        ` : (canEdit && selectedTurma ? `<span class="badge badge-danger">Turma/Escola Inativa (novos cadastros bloqueados)</span>` : '')}
+        ` : (canEdit && selectedTurma ? `<span class="badge badge-danger"><span class="badge-dot"></span>Turma/Escola Inativa (novos cadastros bloqueados)</span>` : '')}
       </div>
 
       <div class="card" id="alunos-table-card">
@@ -247,11 +248,14 @@ function openAlunoModal(aluno, turmaId, existingAlunos, rerender) {
 
         if (matches.length > 0) {
           alertBox.innerHTML = `
-            <div class="card" style="background:var(--warning-soft);border-color:var(--warning);padding:10px;">
-              <strong style="color:var(--warning);font-size:12.5px;">⚠️ Alerta de nome duplicado/parecido na mesma turma:</strong>
-              <ul style="margin:6px 0 0 18px;padding:0;font-size:12.5px;">
-                ${matches.map((m) => `<li>${esc(m.a.nome_completo)} (${Math.round(m.sim * 100)}% similar — ${esc(m.a.situacao_matricula)})</li>`).join('')}
-              </ul>
+            <div class="alert-banner warning">
+              <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+              <div>
+                <strong style="color:var(--warning-text);font-size:12.5px;">Alerta de nome duplicado/parecido na mesma turma:</strong>
+                <ul style="margin:6px 0 0 18px;padding:0;font-size:12.5px;">
+                  ${matches.map((m) => `<li>${esc(m.a.nome_completo)} (${Math.round(m.sim * 100)}% similar — ${esc(m.a.situacao_matricula)})</li>`).join('')}
+                </ul>
+              </div>
             </div>
           `;
           confirmWrap.style.display = 'flex';

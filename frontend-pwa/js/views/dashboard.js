@@ -10,6 +10,7 @@ import {
   renderHorizontalBars, renderProficiencyBands, renderQuestionDiagnostics
 } from '../charts.js';
 import { PERFIS, SERIES_LIST, getSerieLabel } from '../config.js';
+import { icon, renderKpiSparkline } from '../icons.js';
 import {
   badgeForColeta, badgeForOficial, calcularMetricasPorArea, esc, exportToCsv,
   formatNumber, getAreaForQuestion, getProvaAreas, normalizeName, safeJsonParse, showToast
@@ -244,38 +245,71 @@ export async function renderDashboardView(container, ctx) {
       ? `<span class="badge badge-neutral" style="border-color:${esc(activeArea.cor_hex)};color:var(--text-primary);margin-left:6px;"><span style="width:7px;height:7px;border-radius:50%;background:${esc(activeArea.cor_hex)};display:inline-block;"></span> ${esc(activeArea.nome)} (Q${activeArea.inicio}–Q${activeArea.fim})</span>`
       : '';
 
+    const notaMaxRef = Number(selectedProvaObj?.nota_maxima || 10);
+    const ratioParticipacao = taxaParticipacao / 100;
+    const ratioMedia = notaMaxRef > 0 ? (mediaPresentes / notaMaxRef) : 0;
+    const ratioAprov = mediaAproveitamento / 100;
+    const ratioProf = pctAdequado / 100;
+    const ratioTurmas = filteredStatus.length > 0 ? (turmasHomologadas / filteredStatus.length) : 0;
+
     bodySlot.innerHTML = `
       ${activeArea ? `
-        <div class="card" style="background:var(--accent-soft);border-color:${esc(activeArea.cor_hex)};padding:10px 14px;margin-bottom:14px;font-size:13px;">
-          🎯 Exibindo indicadores filtrados pela matéria <strong>${esc(activeArea.nome)}</strong> (questões Q${activeArea.inicio} a Q${activeArea.fim}).
+        <div class="alert-banner info" style="border-color:${esc(activeArea.cor_hex)};margin-bottom:14px;">
+          <span style="color:${esc(activeArea.cor_hex)};margin-top:1px;">${icon('target', { size: 16 })}</span>
+          <span>Exibindo indicadores filtrados pela matéria <strong>${esc(activeArea.nome)}</strong> (questões Q${activeArea.inicio} a Q${activeArea.fim}).</span>
         </div>
       ` : ''}
 
       <div class="grid grid-5" style="margin-bottom:16px;">
         <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon-box">${icon('users', { size: 15 })}</span>
+            <span class="badge badge-accent"><span class="badge-dot"></span>Participação</span>
+          </div>
           <span class="kpi-label">Taxa de Participação</span>
           <span class="kpi-value" style="color:var(--accent);">${formatNumber(taxaParticipacao, 1)}%</span>
           <span class="kpi-foot">${presentesTodos.length} pres. / ${ausentes.length} aus.</span>
+          ${renderKpiSparkline('#4F6EF7', ratioParticipacao, 'part')}
         </div>
         <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon-box">${icon('activity', { size: 15 })}</span>
+            <span class="badge badge-cyan"><span class="badge-dot"></span>Média</span>
+          </div>
           <span class="kpi-label">${activeArea ? `Média Equiv. (${esc(activeArea.nome)})` : 'Média (Presentes)'}</span>
           <span class="kpi-value">${formatNumber(mediaPresentes)}</span>
           <span class="kpi-foot">Ausentes excluídos da média</span>
+          ${renderKpiSparkline('#06B6D4', ratioMedia, 'media')}
         </div>
         <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon-box">${icon('trending-up', { size: 15 })}</span>
+            <span class="badge badge-success"><span class="badge-dot"></span>${filters.escopo === 'OFICIAIS' ? 'Oficiais' : 'Prévia'}</span>
+          </div>
           <span class="kpi-label">Aproveitamento Médio</span>
           <span class="kpi-value" style="color:var(--success);">${formatNumber(mediaAproveitamento, 1)}%</span>
           <span class="kpi-foot">Base: ${filters.escopo === 'OFICIAIS' ? 'Oficiais' : 'Prévia'}</span>
+          ${renderKpiSparkline('#10B981', ratioAprov, 'aprov')}
         </div>
         <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon-box">${icon('award', { size: 15 })}</span>
+            <span class="badge badge-purple"><span class="badge-dot"></span>≥ 60%</span>
+          </div>
           <span class="kpi-label">Proficiência ≥ 60%</span>
-          <span class="kpi-value">${formatNumber(pctAdequado, 1)}%</span>
+          <span class="kpi-value" style="color:var(--accent-purple);">${formatNumber(pctAdequado, 1)}%</span>
           <span class="kpi-foot">Adequado + Avançado</span>
+          ${renderKpiSparkline('#8B5CF6', ratioProf, 'prof')}
         </div>
         <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-icon-box">${icon('layers', { size: 15 })}</span>
+            <span class="badge badge-neutral"><span class="badge-dot"></span>Coleta</span>
+          </div>
           <span class="kpi-label">Turmas (Coleta / Oficial)</span>
           <span class="kpi-value">${turmasConcluidas} / ${turmasHomologadas}</span>
           <span class="kpi-foot">de ${filteredStatus.length} turma(s)</span>
+          ${renderKpiSparkline('#4F6EF7', ratioTurmas, 'turmas')}
         </div>
       </div>
 
@@ -283,7 +317,7 @@ export async function renderDashboardView(container, ctx) {
         <div class="card" style="margin-bottom:16px;">
           <div class="card-header">
             <div>
-              <h3 class="card-title">📊 Desempenho Comparativo por Matéria (% Aproveitamento)</h3>
+              <h3 class="card-title">${icon('chart-bar', { size: 16 })} Desempenho Comparativo por Matéria (% Aproveitamento)</h3>
               <p class="card-subtitle">Comparação entre as áreas da prova selecionada (${esc(selectedProvaObj?.titulo || '')}).</p>
             </div>
           </div>
@@ -366,8 +400,8 @@ export async function renderDashboardView(container, ctx) {
                       ${esc(escolasMap.get(String(r.escola_id))?.nome_escola || r.escola_id)}
                       <div style="font-size:12px;color:var(--text-secondary);">${esc(turmasMap.get(String(r.turma_id))?.nome_turma || r.turma_id)}</div>
                     </td>
-                    <td><span class="badge ${r.situacao_prova === 'PRESENTE' ? 'badge-success' : 'badge-neutral'}">${esc(r.situacao_prova)}</span></td>
-                    <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? '<span class="badge badge-warning">🔒 Sigiloso</span>' : `${r.acertos} (${r.erros}E / ${r.em_branco}B / ${r.anuladas}A)`)}</td>
+                    <td><span class="badge ${r.situacao_prova === 'PRESENTE' ? 'badge-success' : 'badge-neutral'}"><span class="badge-dot"></span>${esc(r.situacao_prova)}</span></td>
+                    <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Sigiloso</span>` : `${r.acertos} (${r.erros}E / ${r.em_branco}B / ${r.anuladas}A)`)}</td>
                     <td class="tabular-nums"><strong>${isMasked ? 'Sigiloso' : formatNumber(r.nota)}</strong></td>
                     <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? '-' : `${formatNumber(r.aproveitamento_pct, 1)}%`)}</td>
                   </tr>
@@ -437,8 +471,8 @@ export async function renderDashboardView(container, ctx) {
         <div class="field">
           <label>Escopo dos Dados</label>
           <select class="select" id="dash-escopo">
-            <option value="OFICIAIS" ${filters.escopo === 'OFICIAIS' ? 'selected' : ''}>★ Somente Oficiais (Homologados)</option>
-            <option value="PREVIA" ${filters.escopo === 'PREVIA' ? 'selected' : ''}>◔ Prévia Geral (Inclui Pendentes)</option>
+            <option value="OFICIAIS" ${filters.escopo === 'OFICIAIS' ? 'selected' : ''}>Somente Oficiais (Homologados)</option>
+            <option value="PREVIA" ${filters.escopo === 'PREVIA' ? 'selected' : ''}>Prévia Geral (Inclui Pendentes)</option>
           </select>
         </div>
         <div class="field">
@@ -492,9 +526,9 @@ export async function renderDashboardView(container, ctx) {
           <input class="input" id="dash-busca" value="${esc(filters.busca_aluno)}" placeholder="Nome do aluno..." />
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-sm" id="dash-reload" title="Recarregar do servidor">↻</button>
-          <button class="btn btn-sm" id="dash-csv">⬇ Exportar CSV</button>
-          <button class="btn btn-sm btn-primary" id="dash-print">🖨️ Imprimir / PDF</button>
+          <button class="btn btn-sm btn-icon" id="dash-reload" title="Recarregar do servidor">${icon('refresh', { size: 15 })}</button>
+          <button class="btn btn-sm" id="dash-csv">${icon('download', { size: 14 })} Exportar CSV</button>
+          <button class="btn btn-sm btn-primary" id="dash-print">${icon('printer', { size: 14 })} Imprimir / PDF</button>
         </div>
       </div>
 

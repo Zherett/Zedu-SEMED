@@ -2,6 +2,8 @@
 // Utilitários Gerais: XSS-safe escape, normalização, similaridade, CSV, modais
 // ============================================================================
 
+import { icon } from './icons.js';
+
 export function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -407,7 +409,14 @@ export function showToast(message, type = 'info', durationMs = 3800) {
   if (!root) return;
   const el = document.createElement('div');
   el.className = `toast ${type}`;
-  el.textContent = message;
+  const iconName = type === 'success' ? 'check-circle' : (type === 'warning' || type === 'danger' ? 'alert-triangle' : 'info');
+  const iconWrap = document.createElement('span');
+  iconWrap.className = 'toast-icon';
+  iconWrap.innerHTML = icon(iconName, { size: 17 });
+  const textSpan = document.createElement('span');
+  textSpan.textContent = message;
+  el.appendChild(iconWrap);
+  el.appendChild(textSpan);
   root.appendChild(el);
   setTimeout(() => {
     el.remove();
@@ -427,7 +436,7 @@ export function openModal({ title, bodyHtml, footerHtml = '', onMount = null }) 
       <div class="modal-box" role="dialog" aria-modal="true">
         <div class="card-header" style="margin-bottom:14px;">
           <h3 class="card-title">${esc(title)}</h3>
-          <button class="btn btn-ghost btn-icon" id="modal-close-x" aria-label="Fechar">✕</button>
+          <button class="btn btn-ghost btn-icon" id="modal-close-x" aria-label="Fechar">${icon('close', { size: 17 })}</button>
         </div>
         <div id="modal-body-slot">${bodyHtml}</div>
         ${footerHtml ? `<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;flex-wrap:wrap;">${footerHtml}</div>` : ''}
@@ -447,27 +456,27 @@ export function openModal({ title, bodyHtml, footerHtml = '', onMount = null }) 
 
 export function badgeForValidation(status) {
   switch (status) {
-    case 'APROVADO': return '<span class="badge badge-success">✓ Aprovado</span>';
-    case 'REJEITADO': return '<span class="badge badge-danger">✕ Rejeitado</span>';
-    case 'PENDENTE_APROVACAO': return '<span class="badge badge-warning">⏳ Pendente</span>';
-    case 'OFFLINE_PENDENTE': return '<span class="badge badge-accent">☁ Fila Offline</span>';
-    default: return '<span class="badge badge-neutral">Sem envio</span>';
+    case 'APROVADO': return '<span class="badge badge-success"><span class="badge-dot"></span>Aprovado</span>';
+    case 'REJEITADO': return '<span class="badge badge-danger"><span class="badge-dot"></span>Rejeitado</span>';
+    case 'PENDENTE_APROVACAO': return '<span class="badge badge-warning"><span class="badge-dot"></span>Pendente</span>';
+    case 'OFFLINE_PENDENTE': return '<span class="badge badge-accent"><span class="badge-dot"></span>Fila Offline</span>';
+    default: return '<span class="badge badge-neutral"><span class="badge-dot"></span>Sem envio</span>';
   }
 }
 
 export function badgeForColeta(status) {
   switch (status) {
-    case 'CONCLUIDA': return '<span class="badge badge-success">✓ Concluída</span>';
-    case 'COM_REJEICOES': return '<span class="badge badge-danger">! Com Rejeições</span>';
-    case 'EM_ANDAMENTO': return '<span class="badge badge-warning">◔ Em Andamento</span>';
-    default: return '<span class="badge badge-neutral">Não Iniciada</span>';
+    case 'CONCLUIDA': return '<span class="badge badge-success"><span class="badge-dot"></span>Concluída</span>';
+    case 'COM_REJEICOES': return '<span class="badge badge-danger"><span class="badge-dot"></span>Com Rejeições</span>';
+    case 'EM_ANDAMENTO': return '<span class="badge badge-warning"><span class="badge-dot"></span>Em Andamento</span>';
+    default: return '<span class="badge badge-neutral"><span class="badge-dot"></span>Não Iniciada</span>';
   }
 }
 
 export function badgeForOficial(status) {
   switch (status) {
-    case 'HOMOLOGADA': return '<span class="badge badge-success">★ Homologada</span>';
-    case 'PARCIAL': return '<span class="badge badge-accent">◑ Parcial</span>';
-    default: return '<span class="badge badge-neutral">Pendente</span>';
+    case 'HOMOLOGADA': return '<span class="badge badge-success"><span class="badge-dot"></span>Homologada</span>';
+    case 'PARCIAL': return '<span class="badge badge-accent"><span class="badge-dot"></span>Parcial</span>';
+    default: return '<span class="badge badge-neutral"><span class="badge-dot"></span>Pendente</span>';
   }
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zedu-semed-v2.3.0';
+const CACHE_NAME = 'zedu-semed-v2.4.0';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const STATIC_ASSETS = [
   './assets/icon.svg',
   './css/styles.css',
   './js/config.js',
+  './js/icons.js',
   './js/utils.js',
   './js/api.js',
   './js/offline-db.js',
