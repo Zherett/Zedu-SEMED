@@ -248,10 +248,10 @@ async function renderShell() {
       <aside class="sidebar" aria-label="Menu principal">
         <div class="sidebar-header">
           <div class="brand">
-            <img src="./assets/icon.svg" alt="Zedu SEMED" />
+            <img src="./assets/icon.svg" alt="Zensus" />
             <div class="brand-text">
-              <span class="brand-title">Zedu SEMED</span>
-              <span class="brand-sub">${esc(escolaVinculada || 'SEMED')}</span>
+              <span class="brand-title">Zensus</span>
+              <span class="brand-sub">${esc(escolaVinculada || 'Rede Municipal')}</span>
             </div>
           </div>
           <button class="btn btn-ghost btn-icon desktop-collapse-btn" id="btn-toggle-sidebar" title="Recolher/Expandir menu">

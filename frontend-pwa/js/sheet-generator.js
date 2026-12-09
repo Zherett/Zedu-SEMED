@@ -129,7 +129,7 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
 
       <!-- CABEÇALHO INSTITUCIONAL (Dentro da faixa superior reservada 0..24%) -->
       <rect x="26" y="14" width="158" height="58" rx="2.5" fill="#F8FAFC" stroke="#0F172A" stroke-width="0.5" />
-      <text x="31" y="22" font-size="4.6" font-weight="800" fill="#0F172A">SEMED — CARTÃO-RESPOSTA OFICIAL (${esc(geom.templateId)})</text>
+      <text x="31" y="22" font-size="4.6" font-weight="800" fill="#0F172A">ZENSUS — CARTÃO-RESPOSTA OFICIAL (${esc(geom.templateId)})</text>
       <text x="179" y="22" text-anchor="end" font-size="3.4" font-weight="700" fill="#334155">${esc(prova.total_questoes)} QUESTÕES • ${esc(geom.letters.join('/'))}</text>
 
       <line x1="26" y1="25" x2="184" y2="25" stroke="#CBD5E1" stroke-width="0.4" />
@@ -150,7 +150,7 @@ export function openPrintableAnswerSheet(prova, { escolaNome = '', turmaNome = '
       ${questionsSvg}
 
       <!-- RODAPÉ -->
-      <text x="105" y="287" text-anchor="middle" font-size="2.8" fill="#64748B">Zedu SEMED • Layout ${esc(geom.templateId)} • Mantenha os 4 marcadores de canto visíveis no escaneamento</text>
+      <text x="105" y="287" text-anchor="middle" font-size="2.8" fill="#64748B">Zensus • Layout ${esc(geom.templateId)} • Mantenha os 4 marcadores de canto visíveis no escaneamento</text>
     </svg>
   </div>
 </body>

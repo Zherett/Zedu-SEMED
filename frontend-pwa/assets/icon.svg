@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Zedu SEMED">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Zensus">
   <defs>
-    <linearGradient id="zeduGrad" x1="8%" y1="8%" x2="92%" y2="92%">
+    <linearGradient id="zensusGrad" x1="8%" y1="8%" x2="92%" y2="92%">
       <stop offset="0%" stop-color="#C88CFF" />
       <stop offset="48%" stop-color="#8257E5" />
       <stop offset="100%" stop-color="#5324D0" />
@@ -9,7 +9,7 @@
   <rect width="128" height="128" rx="28" fill="#0B1220" stroke="#263854" stroke-width="2" />
   <g transform="translate(14, 14)">
     <path
-      fill="url(#zeduGrad)"
+      fill="url(#zensusGrad)"
       d="M 8 8 H 26 A 78 78 0 0 1 86 24 L 41 69 H 73 V 43 L 92 62 V 92 H 74 A 78 78 0 0 1 14 76 L 59 31 H 27 V 57 L 8 38 Z"
     />
   </g>

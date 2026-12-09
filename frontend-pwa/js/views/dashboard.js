@@ -608,7 +608,7 @@ export async function renderDashboardView(container, ctx) {
         : [];
 
       exportToCsv(
-        `resultados_semed_${filters.escopo.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`,
+        `resultados_zensus_${filters.escopo.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`,
         [...baseHeaders, ...areaHeaders],
         rows.map((r) => {
           const eObj = escolasMap.get(String(r.escola_id));

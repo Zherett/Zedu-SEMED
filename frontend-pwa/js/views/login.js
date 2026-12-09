@@ -15,9 +15,9 @@ export function renderLoginView(container, { onLoginSuccess }) {
       <div class="login-card">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
           <div class="brand">
-            <img src="./assets/icon.svg" alt="Zedu SEMED" />
+            <img src="./assets/icon.svg" alt="Zensus" />
             <div class="brand-text">
-              <span class="brand-title" style="font-size:18px;">Zedu SEMED</span>
+              <span class="brand-title" style="font-size:18px;">Zensus</span>
               <span class="brand-sub">Monitoramento de Provas Municipais</span>
             </div>
           </div>

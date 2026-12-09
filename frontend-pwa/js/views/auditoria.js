@@ -134,7 +134,7 @@ export async function renderAuditoriaView(container, ctx) {
         const expRes = await apiCall('listarLogsAuditoria', { ...csvFiltros, pagina: 1, limite: 500 });
         if (!expRes.logs?.length) return showToast('Nenhum log para exportar.', 'warning');
         exportToCsv(
-          `logs_auditoria_semed_${new Date().toISOString().slice(0, 10)}.csv`,
+          `logs_auditoria_zensus_${new Date().toISOString().slice(0, 10)}.csv`,
           ['log_id', 'timestamp', 'usuario_nome', 'perfil', 'escola_id', 'acao', 'entidade', 'entidade_id', 'resumo', 'origem', 'detalhes_json'],
           expRes.logs.map((l) => [
             l.log_id, l.timestamp, l.usuario_nome, l.perfil, l.escola_id, l.acao, l.entidade, l.entidade_id, l.resumo, l.origem, l.detalhes_json

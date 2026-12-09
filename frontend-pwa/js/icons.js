@@ -1,5 +1,5 @@
 // ============================================================================
-// Biblioteca de Ícones SVG Geométricos Puros — Zedu SEMED v2.4.0
+// Biblioteca de Ícones SVG Geométricos Puros — Zensus v2.4.1
 // 100% formas geométricas (grade 24x24, traço uniforme, zero emojis).
 // ============================================================================
 
