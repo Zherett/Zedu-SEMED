@@ -172,7 +172,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           <label>Turma (${prova ? esc(getSerieLabel(prova.serie)) : 'Série'})</label>
           <select class="select" id="cor-turma-sel">
             ${turmas.length === 0 ? `<option value="">Nenhuma turma desta série na escola</option>` : ''}
-            ${turmas.map((t) => `<option value="${esc(t.turma_id)}" ${t.turma_id === state.turmaId ? 'selected' : ''}>${esc(t.nome_turma)} (${esc(t.turno)})</option>`).join('')}
+            ${turmas.map((t) => `<option value="${esc(t.turma_id)}" ${t.turma_id === state.turmaId ? 'selected' : ''}>${esc(t.nome_turma)}${t.turno ? ` (${esc(t.turno)})` : ''}</option>`).join('')}
           </select>
         </div>
 
