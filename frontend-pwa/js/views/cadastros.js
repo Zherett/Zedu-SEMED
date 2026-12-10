@@ -8,14 +8,15 @@
 
 import { apiCall } from '../api.js';
 import {
-  APP_CONFIG, PERFIS, PERFIL_LABELS, PROVA_STATUS_LABELS, SERIES_LIST,
-  getAlternativesForCount, getSerieLabel
+  ALFABETO_TURMAS, APP_CONFIG, PERFIS, PERFIL_LABELS, PROVA_STATUS_LABELS,
+  SERIES_GROUPS, SERIES_LIST, getAlternativesForCount, getSerieLabel,
+  getSerieShortLabel
 } from '../config.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
 import { icon } from '../icons.js';
 import {
   MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatDateTime,
-  getProvaAreas, openModal, safeJsonParse, showToast,
+  getProvaAreas, normalizeName, openModal, safeJsonParse, showToast,
   validateAreasIntervals
 } from '../utils.js';
 
@@ -781,6 +782,40 @@ function openProvaModal(prova, ctx, rerender) {
   });
 }
 
+function toBoolFlag(v) {
+  if (typeof v === 'boolean') return v;
+  const s = String(v ?? '').trim().toLowerCase();
+  return s === 'true' || s === '1' || s === 'sim' || s === 'yes';
+}
+
+function renderSerieOptionsHtml(selectedCode = '') {
+  return SERIES_GROUPS.map((grp) => {
+    const items = SERIES_LIST.filter((s) => s.grupo === grp.id);
+    return `
+      <optgroup label="${esc(grp.label)}">
+        ${items.map((s) => `<option value="${s.code}" ${selectedCode === s.code ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+      </optgroup>
+    `;
+  }).join('');
+}
+
+function renderEscolaEtapasBadges(escola) {
+  const badges = [];
+  if (toBoolFlag(escola?.fundamental_1)) {
+    badges.push('<span class="badge badge-accent">Fundamental 1</span>');
+  }
+  if (toBoolFlag(escola?.fundamental_2)) {
+    badges.push('<span class="badge badge-purple">Fundamental 2</span>');
+  }
+  if (toBoolFlag(escola?.eja)) {
+    badges.push('<span class="badge badge-warning">EJA</span>');
+  }
+  if (badges.length === 0) {
+    return '<span style="color:var(--text-muted);font-size:12px;">Não informado</span>';
+  }
+  return `<div style="display:flex;gap:5px;flex-wrap:wrap;">${badges.join('')}</div>`;
+}
+
 function renderEscolasTab(body, ctx, canEdit, rerender) {
   const escolas = ctx.catalog.escolas || [];
   body.innerHTML = `
@@ -795,19 +830,36 @@ function renderEscolasTab(body, ctx, canEdit, rerender) {
       <div class="table-wrap">
         <table class="data-table">
           <thead>
-            <tr><th>Nome da Escola</th><th>INEP</th><th>Zona</th><th>Status</th>${canEdit ? '<th>Ação</th>' : ''}</tr>
+            <tr>
+              <th>Nome da Escola</th>
+              <th>INEP</th>
+              <th>Zona</th>
+              <th>Etapas / Modalidades</th>
+              <th>Tempo Integral</th>
+              <th>Status</th>
+              ${canEdit ? '<th>Ação</th>' : ''}
+            </tr>
           </thead>
           <tbody>
-            ${escolas.length === 0 ? `<tr><td colspan="${canEdit ? 5 : 4}" style="text-align:center;color:var(--text-secondary);">Nenhuma escola cadastrada.</td></tr>` : ''}
-            ${escolas.map((e) => `
-              <tr>
-                <td><strong>${esc(e.nome_escola)}</strong></td>
-                <td class="tabular-nums">${esc(e.inep || '-')}</td>
-                <td><span class="badge ${e.zona === 'RURAL' ? 'badge-warning' : 'badge-accent'}"><span class="badge-dot"></span>${esc(e.zona || 'URBANA')}</span></td>
-                <td><span class="badge ${e.ativa === false || e.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${e.ativa === false || e.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
-                ${canEdit ? `<td><button class="btn btn-sm" data-edit-escola="${esc(e.escola_id)}">Editar</button></td>` : ''}
-              </tr>
-            `).join('')}
+            ${escolas.length === 0 ? `<tr><td colspan="${canEdit ? 7 : 6}" style="text-align:center;color:var(--text-secondary);">Nenhuma escola cadastrada.</td></tr>` : ''}
+            ${escolas.map((e) => {
+              const isIntegral = toBoolFlag(e.tempo_integral);
+              return `
+                <tr>
+                  <td><strong>${esc(e.nome_escola)}</strong></td>
+                  <td class="tabular-nums">${esc(e.inep || '-')}</td>
+                  <td><span class="badge ${e.zona === 'RURAL' ? 'badge-warning' : 'badge-accent'}"><span class="badge-dot"></span>${esc(e.zona || 'URBANA')}</span></td>
+                  <td>${renderEscolaEtapasBadges(e)}</td>
+                  <td>
+                    <span class="badge ${isIntegral ? 'badge-cyan' : 'badge-neutral'}">
+                      <span class="badge-dot"></span>${isIntegral ? 'Sim' : 'Não'}
+                    </span>
+                  </td>
+                  <td><span class="badge ${e.ativa === false || e.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${e.ativa === false || e.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
+                  ${canEdit ? `<td><button class="btn btn-sm" data-edit-escola="${esc(e.escola_id)}">Editar</button></td>` : ''}
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -824,10 +876,15 @@ function renderEscolasTab(body, ctx, canEdit, rerender) {
 }
 
 function openEscolaModal(escola, ctx, rerender) {
+  const isIntegral = escola ? toBoolFlag(escola.tempo_integral) : false;
+  const hasFund1 = escola ? toBoolFlag(escola.fundamental_1) : false;
+  const hasFund2 = escola ? toBoolFlag(escola.fundamental_2) : false;
+  const hasEja = escola ? toBoolFlag(escola.eja) : false;
+
   openModal({
     title: escola ? 'Editar Escola' : 'Nova Escola',
     bodyHtml: `
-      <form id="escola-form" class="grid" style="gap:12px;">
+      <form id="escola-form" class="grid" style="gap:14px;">
         <div class="field"><label>Nome da Escola *</label><input class="input" name="nome_escola" value="${esc(escola?.nome_escola || '')}" required /></div>
         <div class="form-grid">
           <div class="field"><label>Código INEP</label><input class="input" name="inep" value="${esc(escola?.inep || '')}" /></div>
@@ -846,10 +903,55 @@ function openEscolaModal(escola, ctx, rerender) {
             </select>
           </div>
         </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-primary);margin-bottom:8px;">Regime de Funcionamento</div>
+          <label class="check-tile ${isIntegral ? 'checked' : ''}" data-check-tile>
+            <input type="checkbox" name="tempo_integral" ${isIntegral ? 'checked' : ''} />
+            <span>
+              <span class="check-tile-title">Escola de Tempo Integral</span>
+              <span class="check-tile-sub">Desmarcado automaticamente por padrão. Marque se esta escola possui atendimento em tempo integral.</span>
+            </span>
+          </label>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">Etapas / Modalidades Atendidas</div>
+          <p style="margin:0 0 8px;font-size:12px;color:var(--text-secondary);">Marque uma ou mais opções conforme o atendimento da escola (ex.: Fundamental 1, Fundamental 2 ou ambos, e EJA).</p>
+          <div class="check-tile-grid">
+            <label class="check-tile ${hasFund1 ? 'checked' : ''}" data-check-tile>
+              <input type="checkbox" name="fundamental_1" ${hasFund1 ? 'checked' : ''} />
+              <span>
+                <span class="check-tile-title">Fundamental 1</span>
+                <span class="check-tile-sub">Regular (1º ao 5º ano)</span>
+              </span>
+            </label>
+            <label class="check-tile ${hasFund2 ? 'checked' : ''}" data-check-tile>
+              <input type="checkbox" name="fundamental_2" ${hasFund2 ? 'checked' : ''} />
+              <span>
+                <span class="check-tile-title">Fundamental 2</span>
+                <span class="check-tile-sub">Regular (6º ao 9º ano)</span>
+              </span>
+            </label>
+            <label class="check-tile ${hasEja ? 'checked' : ''}" data-check-tile>
+              <input type="checkbox" name="eja" ${hasEja ? 'checked' : ''} />
+              <span>
+                <span class="check-tile-title">EJA</span>
+                <span class="check-tile-sub">Educação de Jovens e Adultos</span>
+              </span>
+            </label>
+          </div>
+        </div>
       </form>
     `,
     footerHtml: `<button class="btn" id="cancel-esc">Cancelar</button><button class="btn btn-primary" id="save-esc">Salvar</button>`,
     onMount: (root, close) => {
+      root.querySelectorAll('[data-check-tile] input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          cb.closest('[data-check-tile]')?.classList.toggle('checked', cb.checked);
+        });
+      });
+
       root.querySelector('#cancel-esc').addEventListener('click', close);
       root.querySelector('#save-esc').addEventListener('click', async () => {
         const f = root.querySelector('#escola-form');
@@ -863,7 +965,11 @@ function openEscolaModal(escola, ctx, rerender) {
             nome_escola: f.nome_escola.value.trim(),
             inep: f.inep.value.trim(),
             zona: f.zona.value,
-            ativa: f.ativa.value === 'true'
+            ativa: f.ativa.value === 'true',
+            tempo_integral: f.tempo_integral.checked,
+            fundamental_1: f.fundamental_1.checked,
+            fundamental_2: f.fundamental_2.checked,
+            eja: f.eja.checked
           });
           await ctx.refreshBootstrap();
           showToast('Escola salva!', 'success');
@@ -903,7 +1009,7 @@ function renderTurmasTab(body, ctx, canEdit, rerender) {
                 <td>${esc(escMap.get(t.escola_id) || t.escola_id)}</td>
                 <td>${esc(getSerieLabel(t.serie))}</td>
                 <td><strong>${esc(t.nome_turma)}</strong></td>
-                <td>${esc(t.turno)}</td>
+                <td>${t.turno ? esc(t.turno) : '<span style="color:var(--text-muted);font-style:italic;">Em branco</span>'}</td>
                 <td class="tabular-nums">${esc(t.ano_letivo)}</td>
                 <td><span class="badge ${t.ativa === false || t.ativa === 'false' ? 'badge-danger' : 'badge-success'}"><span class="badge-dot"></span>${t.ativa === false || t.ativa === 'false' ? 'Inativa' : 'Ativa'}</span></td>
                 ${canEdit ? `<td><button class="btn btn-sm" data-edit-turma="${esc(t.turma_id)}">Editar</button></td>` : ''}
@@ -915,7 +1021,7 @@ function renderTurmasTab(body, ctx, canEdit, rerender) {
     </div>
   `;
 
-  body.querySelector('#btn-nova-turma')?.addEventListener('click', () => openTurmaModal(null, ctx, rerender));
+  body.querySelector('#btn-nova-turma')?.addEventListener('click', () => openNovaTurmaFlowModal(ctx, rerender));
   body.querySelectorAll('[data-edit-turma]').forEach((b) => {
     b.addEventListener('click', () => {
       const t = turmas.find((x) => x.turma_id === b.dataset.editTurma);
@@ -924,13 +1030,362 @@ function renderTurmasTab(body, ctx, canEdit, rerender) {
   });
 }
 
-function openTurmaModal(turma, ctx, rerender) {
+function openNovaTurmaFlowModal(ctx, rerender) {
+  const isAtiva = (e) => e && e.ativa !== false && e.ativa !== 'false';
+  const escolas = (ctx.catalog.escolas || []).filter(isAtiva);
+
+  if (escolas.length === 0) {
+    showToast('Cadastre e ative pelo menos uma escola antes de criar turmas.', 'warning', 4500);
+    return;
+  }
+
+  openModal({
+    title: 'Adicionar Nova Turma',
+    bodyHtml: `
+      <div class="grid" style="gap:14px;">
+        <p style="margin:0;color:var(--text-secondary);font-size:13.5px;">
+          Como você deseja cadastrar as turmas?
+        </p>
+        <div class="mode-choice-grid">
+          <button type="button" class="mode-choice-card" id="choose-turma-single">
+            <span class="mode-choice-icon">${icon('plus', { size: 19 })}</span>
+            <span class="mode-choice-title">Turma Unitária</span>
+            <span class="mode-choice-desc">Cadastrar uma única turma com nome, turno e configurações personalizadas.</span>
+          </button>
+          <button type="button" class="mode-choice-card" id="choose-turma-batch">
+            <span class="mode-choice-icon">${icon('layers', { size: 19 })}</span>
+            <span class="mode-choice-title">Turmas por Lote</span>
+            <span class="mode-choice-desc">Criar várias turmas de uma vez (ex.: 2º Ano A até E) definindo a quantidade ou intervalo de letras, com turno em branco.</span>
+          </button>
+        </div>
+      </div>
+    `,
+    footerHtml: `<button class="btn" id="cancel-trm-choice">Cancelar</button>`,
+    onMount: (root, close) => {
+      root.querySelector('#cancel-trm-choice')?.addEventListener('click', close);
+      root.querySelector('#choose-turma-single')?.addEventListener('click', () => {
+        openTurmaModal(null, ctx, rerender, true);
+      });
+      root.querySelector('#choose-turma-batch')?.addEventListener('click', () => {
+        openTurmasLoteModal(ctx, rerender);
+      });
+    }
+  });
+}
+
+function openTurmasLoteModal(ctx, rerender) {
+  const isAtiva = (e) => e && e.ativa !== false && e.ativa !== 'false';
+  const escolas = (ctx.catalog.escolas || []).filter(isAtiva);
+  const turmasExistentes = ctx.catalog.turmas || [];
+  const anoAtual = new Date().getFullYear();
+
+  const state = {
+    escola_id: escolas[0]?.escola_id || '',
+    serie: '1_ANO',
+    ano_letivo: anoAtual,
+    letra_inicio: 'A',
+    letra_fim: 'D'
+  };
+
+  // Ajusta série inicial caso a escola já tenha etapas definidas
+  const getDefaultSerieForEscola = (escolaId) => {
+    const escObj = escolas.find((e) => String(e.escola_id) === String(escolaId));
+    if (!escObj) return '1_ANO';
+    if (toBoolFlag(escObj.fundamental_1)) return '1_ANO';
+    if (toBoolFlag(escObj.fundamental_2)) return '6_ANO';
+    if (toBoolFlag(escObj.eja)) return 'EJA_1';
+    return '1_ANO';
+  };
+  state.serie = getDefaultSerieForEscola(state.escola_id);
+
+  openModal({
+    title: 'Criar Turmas por Lote',
+    bodyHtml: `
+      <form id="turma-lote-form" class="grid" style="gap:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="segmented-group">
+            <button type="button" class="segmented-btn" id="switch-to-single">Turma Unitária</button>
+            <button type="button" class="segmented-btn active" disabled>Turmas por Lote</button>
+          </div>
+          <span class="badge badge-neutral">Turno deixado em branco</span>
+        </div>
+
+        <div class="field">
+          <label>Escola *</label>
+          <select class="select" name="escola_id" id="lote-escola" required>
+            ${escolas.map((e) => `<option value="${esc(e.escola_id)}" ${state.escola_id === e.escola_id ? 'selected' : ''}>${esc(e.nome_escola)}</option>`).join('')}
+          </select>
+          <div id="lote-escola-info" style="margin-top:4px;"></div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label>Etapa / Série *</label>
+            <select class="select" name="serie" id="lote-serie" required>
+              ${renderSerieOptionsHtml(state.serie)}
+            </select>
+          </div>
+          <div class="field">
+            <label>Ano Letivo *</label>
+            <input class="input tabular-nums" name="ano_letivo" id="lote-ano" type="number" min="2000" max="2100" value="${anoAtual}" required />
+          </div>
+        </div>
+
+        <div style="border-top:1px solid var(--border);padding-top:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <strong style="font-size:13px;">Quantidade e Intervalo de Letras</strong>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;" id="lote-quick-qtds">
+              ${[2, 3, 4, 5, 6].map((q) => `<button type="button" class="btn btn-sm" data-quick-qtd="${q}">${q} turmas</button>`).join('')}
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label>Quantidade de Turmas (1 a 26)</label>
+              <input class="input tabular-nums" id="lote-qtd" type="number" min="1" max="26" value="4" required />
+            </div>
+            <div class="field">
+              <label>Da Letra</label>
+              <select class="select" id="lote-letra-ini">
+                ${ALFABETO_TURMAS.map((l) => `<option value="${l}" ${l === state.letra_inicio ? 'selected' : ''}>${l}</option>`).join('')}
+              </select>
+            </div>
+            <div class="field">
+              <label>Até a Letra</label>
+              <select class="select" id="lote-letra-fim">
+                ${ALFABETO_TURMAS.map((l) => `<option value="${l}" ${l === state.letra_fim ? 'selected' : ''}>${l}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert-banner info" style="padding:10px 12px;font-size:12.5px;">
+          <span style="color:var(--accent);margin-top:1px;">${icon('info', { size: 15 })}</span>
+          <span>O <strong>turno</strong> (matutino/vespertino) não é solicitado no lote e ficará <strong>em branco</strong> para preenchimento posterior na edição de cada turma.</span>
+        </div>
+
+        <div class="batch-preview-box" id="lote-preview-box"></div>
+      </form>
+    `,
+    footerHtml: `
+      <button class="btn" id="cancel-lote">Cancelar</button>
+      <button class="btn btn-primary" id="save-lote">Criar Turmas</button>
+    `,
+    onMount: (root, close) => {
+      const escSel = root.querySelector('#lote-escola');
+      const escInfo = root.querySelector('#lote-escola-info');
+      const serSel = root.querySelector('#lote-serie');
+      const anoInp = root.querySelector('#lote-ano');
+      const qtdInp = root.querySelector('#lote-qtd');
+      const iniSel = root.querySelector('#lote-letra-ini');
+      const fimSel = root.querySelector('#lote-letra-fim');
+      const previewBox = root.querySelector('#lote-preview-box');
+      const saveBtn = root.querySelector('#save-lote');
+
+      const computePreviewItems = () => {
+        const startIdx = ALFABETO_TURMAS.indexOf(state.letra_inicio);
+        const endIdx = ALFABETO_TURMAS.indexOf(state.letra_fim);
+        if (startIdx < 0 || endIdx < startIdx) return [];
+
+        const existingNorm = new Set(
+          turmasExistentes
+            .filter((t) =>
+              String(t.escola_id) === String(state.escola_id) &&
+              Number(t.ano_letivo) === Number(state.ano_letivo) &&
+              String(t.serie) === String(state.serie)
+            )
+            .map((t) => normalizeName(t.nome_turma))
+        );
+
+        const prefixo = getSerieShortLabel(state.serie);
+        const items = [];
+        for (let i = startIdx; i <= endIdx; i++) {
+          const letra = ALFABETO_TURMAS[i];
+          const nome = `${prefixo} ${letra}`;
+          items.push({
+            letra,
+            nome,
+            exists: existingNorm.has(normalizeName(nome))
+          });
+        }
+        return items;
+      };
+
+      const renderEscolaMeta = () => {
+        const escObj = escolas.find((e) => String(e.escola_id) === String(state.escola_id));
+        if (!escObj) {
+          escInfo.innerHTML = '';
+          return;
+        }
+        const tags = [];
+        if (toBoolFlag(escObj.fundamental_1)) tags.push('<span class="badge badge-accent" style="font-size:10.5px;">Fundamental 1</span>');
+        if (toBoolFlag(escObj.fundamental_2)) tags.push('<span class="badge badge-purple" style="font-size:10.5px;">Fundamental 2</span>');
+        if (toBoolFlag(escObj.eja)) tags.push('<span class="badge badge-warning" style="font-size:10.5px;">EJA</span>');
+        if (toBoolFlag(escObj.tempo_integral)) tags.push('<span class="badge badge-cyan" style="font-size:10.5px;">Tempo Integral</span>');
+        escInfo.innerHTML = tags.length > 0
+          ? `<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;"><span style="font-size:11px;color:var(--text-secondary);">Perfil da escola:</span>${tags.join('')}</div>`
+          : '';
+      };
+
+      const syncControlsAndPreview = () => {
+        const startIdx = ALFABETO_TURMAS.indexOf(state.letra_inicio);
+        const endIdx = ALFABETO_TURMAS.indexOf(state.letra_fim);
+        const count = endIdx >= startIdx ? (endIdx - startIdx + 1) : 0;
+
+        iniSel.value = state.letra_inicio;
+        fimSel.value = state.letra_fim;
+        if (document.activeElement !== qtdInp) {
+          qtdInp.value = String(count);
+        }
+
+        root.querySelectorAll('[data-quick-qtd]').forEach((b) => {
+          const q = Number(b.dataset.quickQtd);
+          b.classList.toggle('btn-primary', q === count);
+        });
+
+        const items = computePreviewItems();
+        const novas = items.filter((it) => !it.exists);
+        const existentes = items.filter((it) => it.exists);
+
+        previewBox.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;">Pré-visualização do lote (${esc(state.letra_inicio)} até ${esc(state.letra_fim)})</strong>
+            <span class="badge ${novas.length > 0 ? 'badge-accent' : 'badge-warning'} tabular-nums">
+              ${novas.length} nova(s)${existentes.length > 0 ? ` • ${existentes.length} já existente(s)` : ''}
+            </span>
+          </div>
+          <div class="batch-chip-list">
+            ${items.map((it) => it.exists
+              ? `<span class="badge badge-neutral" style="text-decoration:line-through;opacity:0.75;" title="Já cadastrada nesta escola/série/ano">${esc(it.nome)} (já existe)</span>`
+              : `<span class="badge badge-accent">${esc(it.nome)}</span>`
+            ).join('')}
+          </div>
+        `;
+
+        saveBtn.disabled = novas.length === 0;
+        saveBtn.textContent = novas.length === 1
+          ? 'Criar 1 Turma'
+          : `Criar ${novas.length} Turmas`;
+      };
+
+      const applyQuantity = (rawQtd) => {
+        const q = Math.min(Math.max(Math.floor(Number(rawQtd) || 1), 1), 26);
+        let startIdx = ALFABETO_TURMAS.indexOf(state.letra_inicio);
+        if (startIdx < 0) startIdx = 0;
+        if (startIdx + q - 1 > 25) {
+          startIdx = 26 - q;
+          state.letra_inicio = ALFABETO_TURMAS[startIdx];
+        }
+        state.letra_fim = ALFABETO_TURMAS[startIdx + q - 1];
+        qtdInp.value = String(q);
+        syncControlsAndPreview();
+      };
+
+      root.querySelector('#switch-to-single')?.addEventListener('click', () => {
+        openTurmaModal(null, ctx, rerender, true);
+      });
+
+      escSel.addEventListener('change', () => {
+        state.escola_id = escSel.value;
+        renderEscolaMeta();
+        syncControlsAndPreview();
+      });
+
+      serSel.addEventListener('change', () => {
+        state.serie = serSel.value;
+        syncControlsAndPreview();
+      });
+
+      anoInp.addEventListener('input', () => {
+        const v = Number(anoInp.value);
+        if (Number.isInteger(v) && v >= 2000 && v <= 2100) {
+          state.ano_letivo = v;
+          syncControlsAndPreview();
+        }
+      });
+
+      iniSel.addEventListener('change', () => {
+        state.letra_inicio = iniSel.value;
+        if (ALFABETO_TURMAS.indexOf(state.letra_fim) < ALFABETO_TURMAS.indexOf(state.letra_inicio)) {
+          state.letra_fim = state.letra_inicio;
+        }
+        syncControlsAndPreview();
+      });
+
+      fimSel.addEventListener('change', () => {
+        state.letra_fim = fimSel.value;
+        if (ALFABETO_TURMAS.indexOf(state.letra_inicio) > ALFABETO_TURMAS.indexOf(state.letra_fim)) {
+          state.letra_inicio = state.letra_fim;
+        }
+        syncControlsAndPreview();
+      });
+
+      qtdInp.addEventListener('input', () => {
+        const raw = Number(qtdInp.value);
+        if (!Number.isFinite(raw) || raw < 1) return;
+        applyQuantity(raw);
+      });
+      qtdInp.addEventListener('change', () => applyQuantity(qtdInp.value));
+
+      root.querySelectorAll('[data-quick-qtd]').forEach((btn) => {
+        btn.addEventListener('click', () => applyQuantity(Number(btn.dataset.quickQtd)));
+      });
+
+      renderEscolaMeta();
+      syncControlsAndPreview();
+
+      root.querySelector('#cancel-lote')?.addEventListener('click', close);
+      saveBtn.addEventListener('click', async () => {
+        const f = root.querySelector('#turma-lote-form');
+        if (!f.reportValidity()) return;
+        state.ano_letivo = Number(anoInp.value);
+
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Criando lote...';
+        try {
+          const res = await apiCall('salvarTurmasLote', {
+            escola_id: state.escola_id,
+            serie: state.serie,
+            letra_inicio: state.letra_inicio,
+            letra_fim: state.letra_fim,
+            ano_letivo: state.ano_letivo
+          });
+          await ctx.refreshBootstrap();
+          const criadas = (res.criadas || []).length;
+          const ignoradas = (res.ignoradas || []).length;
+          const msg = ignoradas > 0
+            ? `${criadas} turma(s) criada(s) em lote e ${ignoradas} ignorada(s) por já existirem.`
+            : `${criadas} turma(s) criada(s) em lote com turno em branco!`;
+          showToast(msg, 'success', 4500);
+          close();
+          rerender();
+        } catch (err) {
+          showToast(err.message, 'danger', 5000);
+          syncControlsAndPreview();
+        }
+      });
+    }
+  });
+}
+
+function openTurmaModal(turma, ctx, rerender, showModeSwitch = false) {
   const isAtiva = (e) => e && e.ativa !== false && e.ativa !== 'false';
   const escolas = (ctx.catalog.escolas || []).filter((e) => isAtiva(e) || turma?.escola_id === e.escola_id);
+  const turnoAtual = turma ? String(turma.turno || '').trim().toUpperCase() : '';
+  const isEdit = Boolean(turma);
+
   openModal({
-    title: turma ? 'Editar Turma' : 'Nova Turma',
+    title: isEdit ? 'Editar Turma' : 'Nova Turma (Unitária)',
     bodyHtml: `
       <form id="turma-form" class="grid" style="gap:12px;">
+        ${!isEdit && showModeSwitch ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="segmented-group">
+              <button type="button" class="segmented-btn active" disabled>Turma Unitária</button>
+              <button type="button" class="segmented-btn" id="switch-to-batch">Turmas por Lote</button>
+            </div>
+          </div>
+        ` : ''}
         <div class="field">
           <label>Escola *</label>
           <select class="select" name="escola_id" required>
@@ -941,14 +1396,15 @@ function openTurmaModal(turma, ctx, rerender) {
           <div class="field">
             <label>Série *</label>
             <select class="select" name="serie" required>
-              ${SERIES_LIST.map((s) => `<option value="${s.code}" ${turma?.serie === s.code ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}
+              ${renderSerieOptionsHtml(turma?.serie || '1_ANO')}
             </select>
           </div>
           <div class="field"><label>Nome da Turma *</label><input class="input" name="nome_turma" value="${esc(turma?.nome_turma || '')}" placeholder="Ex.: 5º Ano A" required /></div>
           <div class="field">
             <label>Turno</label>
             <select class="select" name="turno">
-              ${['MATUTINO', 'VESPERTINO', 'NOTURNO', 'INTEGRAL'].map((tr) => `<option value="${tr}" ${(turma?.turno || 'MATUTINO') === tr ? 'selected' : ''}>${tr}</option>`).join('')}
+              <option value="" ${turnoAtual === '' ? 'selected' : ''}>Em branco (Não definido)</option>
+              ${['MATUTINO', 'VESPERTINO', 'NOTURNO', 'INTEGRAL'].map((tr) => `<option value="${tr}" ${turnoAtual === tr ? 'selected' : ''}>${tr}</option>`).join('')}
             </select>
           </div>
           <div class="field"><label>Ano Letivo</label><input class="input" name="ano_letivo" type="number" value="${esc(turma?.ano_letivo || new Date().getFullYear())}" required /></div>
@@ -964,6 +1420,9 @@ function openTurmaModal(turma, ctx, rerender) {
     `,
     footerHtml: `<button class="btn" id="cancel-trm">Cancelar</button><button class="btn btn-primary" id="save-trm">Salvar</button>`,
     onMount: (root, close) => {
+      root.querySelector('#switch-to-batch')?.addEventListener('click', () => {
+        openTurmasLoteModal(ctx, rerender);
+      });
       root.querySelector('#cancel-trm').addEventListener('click', close);
       root.querySelector('#save-trm').addEventListener('click', async () => {
         const f = root.querySelector('#turma-form');
