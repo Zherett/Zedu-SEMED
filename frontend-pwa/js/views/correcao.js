@@ -10,7 +10,7 @@ import { apiCall } from '../api.js';
 import { PERFIS, PROVA_STATUS_LABELS, getAlternativesForCount, getSerieLabel } from '../config.js';
 import {
   cacheGet, cacheSet, enqueueOfflineResult,
-  listLocalResultsByProvaTurma, removeSyncQueueByRegistro, saveLocalResult
+  listLocalResultsByProvaTurma, removeLocalResult, removeSyncQueueByRegistro, saveLocalResult
 } from '../offline-db.js';
 import { openOmrScanner } from '../omr/camera-ui.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
@@ -59,6 +59,26 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     });
   }
 
+  function isAlunoAusente(aluno) {
+    if (!aluno) return false;
+    const r = state.resultadosMap.get(String(aluno.aluno_id));
+    return Boolean(r && r.situacao_prova === 'AUSENTE');
+  }
+
+  async function syncTurmaCacheResult(alunoId, recordOrNull) {
+    if (!state.provaId || !state.turmaId) return;
+    const cacheKey = `USR_${uid}_TURMA_PKG_${state.provaId}__${state.turmaId}`;
+    try {
+      const cached = await cacheGet(cacheKey);
+      if (!cached || !Array.isArray(cached.resultados_existentes)) return;
+      const list = cached.resultados_existentes.filter((r) => String(r.aluno_id) !== String(alunoId));
+      if (recordOrNull) list.push(recordOrNull);
+      await cacheSet(cacheKey, { ...cached, resultados_existentes: list });
+    } catch {
+      // Cache secundário opcional; ignora falhas silenciosamente
+    }
+  }
+
   async function loadTurmaData() {
     if (!state.provaId || !state.turmaId) {
       state.alunos = [];
@@ -69,6 +89,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     const cacheKey = `USR_${uid}_TURMA_PKG_${state.provaId}__${state.turmaId}`;
     let alunosList = [];
     const rMap = new Map();
+    let fetchedOnline = false;
 
     if (navigator.onLine) {
       try {
@@ -79,6 +100,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         alunosList = res.alunos || [];
         (res.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
         await cacheSet(cacheKey, res);
+        fetchedOnline = true;
       } catch {
         const cached = await cacheGet(cacheKey);
         if (cached) {
@@ -97,7 +119,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     // Sobrepõe resultados locais pendentes da fila offline DO MESMO USUÁRIO
     const localRes = await listLocalResultsByProvaTurma(state.provaId, state.turmaId, uid);
     localRes.forEach((lr) => {
-      if (lr.status_validacao === 'OFFLINE_PENDENTE' || !rMap.has(String(lr.aluno_id))) {
+      if (lr.status_validacao === 'OFFLINE_PENDENTE' || (!fetchedOnline && !rMap.has(String(lr.aluno_id)))) {
         rMap.set(String(lr.aluno_id), lr);
       }
     });
@@ -135,6 +157,10 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     const turmaAtual = turmas.find((t) => String(t.turma_id) === String(state.turmaId));
     const unidadeInativa = Boolean((escolaAtual && !isAtiva(escolaAtual)) || (turmaAtual && !isAtiva(turmaAtual)));
     const provaBloqueadaEscola = Boolean(isEscola && prova && prova.status !== 'EM_CORRECAO');
+    const turmaStatus = (ctx.catalog.status_turmas || []).find(
+      (s) => String(s.prova_id) === String(state.provaId) && String(s.turma_id) === String(state.turmaId)
+    );
+    const turmaOficializada = Boolean(turmaStatus && turmaStatus.status_oficial === 'HOMOLOGADA');
     const alunosAtivos = state.alunos.filter((a) => a.situacao_matricula === 'ATIVO');
     const totalAtivos = alunosAtivos.length;
     const totalLancados = alunosAtivos.filter((a) => state.resultadosMap.has(String(a.aluno_id))).length;
@@ -208,6 +234,21 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         </div>
       ` : ''}
 
+      ${prova && state.turmaId && turmaOficializada ? `
+        <div class="alert-banner info" style="margin-bottom:14px;align-items:center;">
+          <span style="color:var(--success);margin-top:1px;">${icon('check-circle', { size: 17 })}</span>
+          <div style="flex:1;">
+            <strong>Turma Oficializada</strong>
+            <p style="margin:4px 0 0;font-size:13px;">
+              ${isDirectOfficial
+                ? 'Os resultados desta turma já foram oficializados no Painel & Relatórios. Para editar algum aluno, clique em <strong>Reabrir Turma</strong> na tela Validar Envios.'
+                : 'Os resultados desta turma já foram oficializados pela SEMED e estão bloqueados para alteração.'}
+            </p>
+          </div>
+          ${isDirectOfficial ? `<button class="btn btn-sm btn-primary" id="btn-go-validacao">${icon('check-circle', { size: 14 })} Ir para Validar Envios</button>` : ''}
+        </div>
+      ` : ''}
+
       ${!prova || !state.turmaId ? `
         <div class="card">
           <p style="color:var(--text-secondary);margin:0;">Selecione uma prova e uma turma compatível para iniciar a correção.</p>
@@ -219,9 +260,16 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
               <strong>Progresso da Coleta na Turma:</strong>
               <span class="tabular-nums">${totalLancados} de ${totalAtivos} alunos ativos (${pctColeta}%)</span>
             </div>
-            <span class="badge ${isDirectOfficial ? 'badge-success' : 'badge-accent'}">
-              ${isDirectOfficial ? `${icon('award', { size: 13 })} Lançamento Direto em Resultados Oficiais` : `${icon('clock', { size: 13 })} Envio para Validação SEMED`}
-            </span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              ${turmaOficializada ? `
+                <span class="badge badge-success">${icon('check-circle', { size: 13 })} Turma Oficializada</span>
+              ` : (totalAtivos > 0 && totalLancados >= totalAtivos) ? `
+                <span class="badge badge-warning">${icon('clock', { size: 13 })} Coleta 100% — Aguardando Oficialização</span>
+                ${isDirectOfficial ? `<button class="btn btn-sm btn-success" id="btn-go-validacao-ready">${icon('check-circle', { size: 14 })} Oficializar Turma</button>` : ''}
+              ` : `
+                <span class="badge badge-accent">${icon('clock', { size: 13 })} Envio p/ Oficialização da Turma</span>
+              `}
+            </div>
           </div>
           <div class="progress-track">
             <div class="progress-fill" style="width:${pctColeta}%;"></div>
@@ -243,16 +291,24 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           ${filteredAlunos.length === 0 ? `<div class="card" style="text-align:center;color:var(--text-secondary);">Nenhum aluno neste filtro.</div>` : ''}
           ${filteredAlunos.map((a) => {
             const r = state.resultadosMap.get(String(a.aluno_id));
-            const lockedApproved = !isDirectOfficial && r && r.status_validacao === 'APROVADO';
-            const canGrade = !lockedApproved && !provaBloqueadaEscola && !unidadeInativa;
+            const isAusente = Boolean(r && r.situacao_prova === 'AUSENTE');
+            const lockedOficial = Boolean(turmaOficializada || (r && r.oficializado === true));
+            const canGrade = !lockedOficial && !provaBloqueadaEscola && !unidadeInativa;
             const isMaskedScore = r && r.situacao_prova === 'PRESENTE' && (r.nota === '' || r.nota === null || r.nota === undefined);
+            const statusBadgeHtml = !r
+              ? '<span class="badge badge-neutral">Pendente</span>'
+              : isAusente
+                ? ((r.status_validacao === 'OFFLINE_PENDENTE' || r.status_validacao === 'REJEITADO')
+                    ? badgeForValidation(r.status_validacao)
+                    : '')
+                : badgeForValidation(r.status_validacao);
             return `
-              <div class="card" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div class="card ${isAusente ? 'student-card-ausente' : ''}" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <div style="min-width:220px;flex:1;">
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <strong style="font-size:15px;">${esc(a.nome_completo)}</strong>
                     ${a.situacao_matricula !== 'ATIVO' ? `<span class="badge badge-neutral">Matr.: ${esc(a.situacao_matricula)}</span>` : ''}
-                    ${r ? badgeForValidation(r.status_validacao) : '<span class="badge badge-neutral">Pendente</span>'}
+                    ${statusBadgeHtml}
                   </div>
                   ${r ? `
                     <div style="font-size:12.5px;color:var(--text-secondary);margin-top:4px;" class="tabular-nums">
@@ -273,12 +329,14 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
                 </div>
 
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  ${lockedApproved ? `
-                    <span class="badge badge-success"><span class="badge-dot"></span>Homologado — somente SEMED/ADM altera</span>
-                  ` : canGrade ? `
-                    <button class="btn btn-primary btn-sm" data-act="omr" data-alu="${esc(a.aluno_id)}">${icon('camera', { size: 15 })} Câmera (OMR)</button>
-                    <button class="btn btn-sm" data-act="manual" data-alu="${esc(a.aluno_id)}">${icon('edit', { size: 14 })} Manual</button>
-                    <button class="btn btn-sm" data-act="ausente" data-alu="${esc(a.aluno_id)}">Ausente</button>
+                  ${lockedOficial ? (
+                    isAusente
+                      ? `<span class="badge badge-danger"><span class="badge-dot"></span>Ausente (Oficializado)</span>`
+                      : `<span class="badge badge-success"><span class="badge-dot"></span>Oficializado</span>`
+                  ) : canGrade ? `
+                    <button class="btn btn-primary btn-sm" data-act="omr" data-alu="${esc(a.aluno_id)}" ${isAusente ? 'disabled aria-disabled="true" title="Indisponível enquanto o aluno estiver marcado como ausente"' : ''}>${icon('camera', { size: 15 })} Câmera (OMR)</button>
+                    <button class="btn btn-sm" data-act="manual" data-alu="${esc(a.aluno_id)}" ${isAusente ? 'disabled aria-disabled="true" title="Indisponível enquanto o aluno estiver marcado como ausente"' : ''}>${icon('edit', { size: 14 })} Manual</button>
+                    <button class="btn btn-sm ${isAusente ? 'btn-ausente-active' : ''}" data-act="ausente" data-alu="${esc(a.aluno_id)}" aria-pressed="${isAusente ? 'true' : 'false'}" title="${isAusente ? 'Aluno ausente — clique para marcar como presente novamente' : 'Marcar aluno como ausente nesta prova'}">Ausente</button>
                     <button class="btn btn-sm" data-act="transferido" data-alu="${esc(a.aluno_id)}">Transferido</button>
                   ` : `
                     <span class="badge badge-neutral">Somente leitura</span>
@@ -313,6 +371,16 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       });
     });
 
+    const openValidacaoTurma = () => {
+      ctx.navigate('validacao', {
+        provaId: state.provaId,
+        escolaId: state.escolaId,
+        turmaId: state.turmaId
+      });
+    };
+    container.querySelector('#btn-go-validacao')?.addEventListener('click', openValidacaoTurma);
+    container.querySelector('#btn-go-validacao-ready')?.addEventListener('click', openValidacaoTurma);
+
     container.querySelector('#btn-download-offline')?.addEventListener('click', async () => {
       if (!navigator.onLine) {
         return showToast('Você está offline. Conecte-se para atualizar o pacote da turma.', 'warning');
@@ -326,7 +394,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         (res.resultados_existentes || []).forEach((r) => rMap.set(String(r.aluno_id), r));
         const localRes = await listLocalResultsByProvaTurma(state.provaId, state.turmaId, uid);
         localRes.forEach((lr) => {
-          if (lr.status_validacao === 'OFFLINE_PENDENTE' || !rMap.has(String(lr.aluno_id))) {
+          if (lr.status_validacao === 'OFFLINE_PENDENTE') {
             rMap.set(String(lr.aluno_id), lr);
           }
         });
@@ -352,18 +420,23 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
 
     container.querySelectorAll('[data-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (btn.disabled) return;
         const aluno = state.alunos.find((x) => x.aluno_id === btn.dataset.alu);
         if (!aluno) return;
         const act = btn.dataset.act;
         if (act === 'omr') startOmrForAluno(aluno);
         else if (act === 'manual') startManualForAluno(aluno);
-        else if (act === 'ausente') markAlunoSemProva(aluno, 'AUSENTE');
-        else if (act === 'transferido') markAlunoSemProva(aluno, 'TRANSFERIDO');
+        else if (act === 'ausente') handleToggleAusente(aluno);
+        else if (act === 'transferido') confirmMarkTransferido(aluno);
       });
     });
   }
 
   function startOmrForAluno(aluno) {
+    if (isAlunoAusente(aluno)) {
+      showToast(`${aluno.nome_completo} está marcado como ausente. Marque como presente primeiro para ler o cartão.`, 'warning');
+      return;
+    }
     const prova = getSelectedProva();
     state.currentAluno = aluno;
     openOmrScanner({
@@ -392,6 +465,10 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
   }
 
   function startManualForAluno(aluno) {
+    if (isAlunoAusente(aluno)) {
+      showToast(`${aluno.nome_completo} está marcado como ausente. Marque como presente primeiro para lançar respostas.`, 'warning');
+      return;
+    }
     const prova = getSelectedProva();
     const totalQ = Number(prova.total_questoes || 20);
     const existing = state.resultadosMap.get(String(aluno.aluno_id));
@@ -544,7 +621,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
             <h3 class="card-title">Conferência — ${esc(state.currentAluno.nome_completo)}</h3>
             <p class="card-subtitle">
               ${esc(prova.titulo)} • Origem: <strong>${esc(state.currentOrigem)}</strong> •
-              ${isDirectOfficial ? 'Destino: <strong>Resultados Oficiais (Direto)</strong>' : 'Destino: <strong>Validação SEMED</strong>'}
+              Destino: <strong>Fila de Oficialização da Turma</strong> (ao salvar, você aprova esta prova individual)
             </p>
           </div>
           <span class="badge ${navigator.onLine ? 'badge-success' : 'badge-warning'}">
@@ -632,8 +709,8 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       <div class="manual-sticky-foot">
         <button class="btn" id="rev-redo-btn">${state.currentOrigem === 'OMR' ? `${icon('camera', { size: 15 })} Reescanear` : `${icon('edit', { size: 14 })} Voltar e Refazer`}</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary" id="rev-save-btn">${icon('save', { size: 15 })} Salvar</button>
-          <button class="btn btn-success" id="rev-save-next-btn">${icon('save', { size: 15 })} Salvar e Próximo Aluno ${icon('arrow-right', { size: 15 })}</button>
+          <button class="btn btn-primary" id="rev-save-btn">${icon('save', { size: 15 })} Aprovar e Salvar</button>
+          <button class="btn btn-success" id="rev-save-next-btn">${icon('save', { size: 15 })} Aprovar e Próximo Aluno ${icon('arrow-right', { size: 15 })}</button>
         </div>
       </div>
     `;
@@ -726,19 +803,186 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     container.querySelector('#rev-save-next-btn').addEventListener('click', () => persistAndAdvance(true));
   }
 
-  async function markAlunoSemProva(aluno, situacao) {
-    const desc = situacao === 'AUSENTE'
-      ? `Marcar ${aluno.nome_completo} como AUSENTE nesta prova?\n\nEle será contabilizado no fechamento da turma, sem entrar como nota 0 na média dos presentes.`
-      : `Marcar ${aluno.nome_completo} como TRANSFERIDO nesta prova?\n\nEle não bloqueará o fechamento da turma nem entrará na média.`;
-    if (!confirm(desc)) return;
-    const ok = await saveStudentResult({
-      aluno,
-      situacaoProva: situacao,
-      origemCorrecao: 'MANUAL',
-      respostas: [],
-      metrics: { nota: '', aproveitamento_pct: '' }
+  function handleToggleAusente(aluno) {
+    const existing = state.resultadosMap.get(String(aluno.aluno_id));
+    const currentlyAusente = Boolean(existing && existing.situacao_prova === 'AUSENTE');
+
+    if (currentlyAusente) {
+      openModal({
+        title: 'Marcar aluno como presente',
+        bodyHtml: `
+          <p style="margin:0 0 10px;font-size:14px;">
+            Deseja marcar <strong>${esc(aluno.nome_completo)}</strong> como <strong>presente</strong> novamente nesta prova?
+          </p>
+          <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+            Ao confirmar, a marcação de ausência será removida e os botões de leitura por câmera (OMR) e marcação manual voltarão a ficar disponíveis para este aluno.
+          </p>
+        `,
+        footerHtml: `
+          <button type="button" class="btn" id="modal-pres-cancel">Cancelar</button>
+          <button type="button" class="btn btn-success" id="modal-pres-confirm">Sim, marcar como presente</button>
+        `,
+        onMount: (root, close) => {
+          const btnCancel = root.querySelector('#modal-pres-cancel');
+          const btnConfirm = root.querySelector('#modal-pres-confirm');
+          btnCancel?.addEventListener('click', close);
+          btnConfirm?.addEventListener('click', async () => {
+            btnConfirm.disabled = true;
+            if (btnCancel) btnCancel.disabled = true;
+            btnConfirm.textContent = 'Salvando...';
+            const ok = await revertAlunoAusente(aluno);
+            if (ok) {
+              close();
+              await render();
+            } else {
+              btnConfirm.disabled = false;
+              if (btnCancel) btnCancel.disabled = false;
+              btnConfirm.textContent = 'Sim, marcar como presente';
+            }
+          });
+        }
+      });
+      return;
+    }
+
+    const existingPresente = Boolean(existing && existing.situacao_prova === 'PRESENTE');
+    openModal({
+      title: 'Marcar aluno como ausente',
+      bodyHtml: `
+        <p style="margin:0 0 10px;font-size:14px;">
+          Deseja realmente marcar <strong>${esc(aluno.nome_completo)}</strong> como <strong>ausente</strong> nesta prova?
+        </p>
+        <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+          Enquanto estiver ausente, a leitura por câmera (OMR) e a marcação manual das questões ficarão indisponíveis, e o aluno não entrará como nota 0 na média dos presentes.
+        </p>
+        ${existingPresente ? `
+          <div class="alert-banner warning" style="margin-top:12px;">
+            <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+            <div style="font-size:12.5px;">
+              <strong>Atenção:</strong> este aluno já possui respostas lançadas nesta prova. Confirmar a ausência substituirá o lançamento atual.
+            </div>
+          </div>
+        ` : ''}
+      `,
+      footerHtml: `
+        <button type="button" class="btn" id="modal-aus-cancel">Cancelar</button>
+        <button type="button" class="btn btn-danger" id="modal-aus-confirm">Sim, marcar como ausente</button>
+      `,
+      onMount: (root, close) => {
+        const btnCancel = root.querySelector('#modal-aus-cancel');
+        const btnConfirm = root.querySelector('#modal-aus-confirm');
+        btnCancel?.addEventListener('click', close);
+        btnConfirm?.addEventListener('click', async () => {
+          btnConfirm.disabled = true;
+          if (btnCancel) btnCancel.disabled = true;
+          btnConfirm.textContent = 'Salvando...';
+          const ok = await saveStudentResult({
+            aluno,
+            situacaoProva: 'AUSENTE',
+            origemCorrecao: 'MANUAL',
+            respostas: [],
+            metrics: { nota: '', aproveitamento_pct: '' }
+          });
+          if (ok) {
+            close();
+            await render();
+          } else {
+            btnConfirm.disabled = false;
+            if (btnCancel) btnCancel.disabled = false;
+            btnConfirm.textContent = 'Sim, marcar como ausente';
+          }
+        });
+      }
     });
-    if (ok) render();
+  }
+
+  function confirmMarkTransferido(aluno) {
+    openModal({
+      title: 'Marcar aluno como transferido',
+      bodyHtml: `
+        <p style="margin:0 0 10px;font-size:14px;">
+          Deseja marcar <strong>${esc(aluno.nome_completo)}</strong> como <strong>transferido</strong> nesta prova?
+        </p>
+        <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+          Ele não bloqueará o fechamento da turma nem entrará na média dos presentes.
+        </p>
+      `,
+      footerHtml: `
+        <button type="button" class="btn" id="modal-trf-cancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="modal-trf-confirm">Confirmar transferência</button>
+      `,
+      onMount: (root, close) => {
+        const btnCancel = root.querySelector('#modal-trf-cancel');
+        const btnConfirm = root.querySelector('#modal-trf-confirm');
+        btnCancel?.addEventListener('click', close);
+        btnConfirm?.addEventListener('click', async () => {
+          btnConfirm.disabled = true;
+          if (btnCancel) btnCancel.disabled = true;
+          btnConfirm.textContent = 'Salvando...';
+          const ok = await saveStudentResult({
+            aluno,
+            situacaoProva: 'TRANSFERIDO',
+            origemCorrecao: 'MANUAL',
+            respostas: [],
+            metrics: { nota: '', aproveitamento_pct: '' }
+          });
+          if (ok) {
+            close();
+            await render();
+          } else {
+            btnConfirm.disabled = false;
+            if (btnCancel) btnCancel.disabled = false;
+            btnConfirm.textContent = 'Confirmar transferência';
+          }
+        });
+      }
+    });
+  }
+
+  async function revertAlunoAusente(aluno) {
+    const existing = state.resultadosMap.get(String(aluno.aluno_id));
+    const registroId = `${state.provaId}__${aluno.aluno_id}`;
+    const localKey = `${uid}__${registroId}`;
+
+    if (!navigator.onLine) {
+      if (existing?.status_validacao === 'OFFLINE_PENDENTE') {
+        await removeSyncQueueByRegistro(registroId, uid);
+        await removeLocalResult(localKey);
+        await removeLocalResult(registroId);
+        state.resultadosMap.delete(String(aluno.aluno_id));
+        await syncTurmaCacheResult(aluno.aluno_id, null);
+        await ctx.updateSyncIndicator();
+        showToast(`${aluno.nome_completo} marcado como presente novamente!`, 'success');
+        return true;
+      }
+      showToast('Sem internet: conecte-se para marcar este aluno como presente no servidor.', 'warning', 4500);
+      return false;
+    }
+
+    try {
+      await apiCall('reverterAusencia', {
+        prova_id: state.provaId,
+        aluno_id: aluno.aluno_id
+      });
+      const removedPending = await removeSyncQueueByRegistro(registroId, uid);
+      if (removedPending > 0) {
+        await ctx.updateSyncIndicator();
+      }
+      await removeLocalResult(localKey);
+      await removeLocalResult(registroId);
+      state.resultadosMap.delete(String(aluno.aluno_id));
+      await syncTurmaCacheResult(aluno.aluno_id, null);
+      showToast(`${aluno.nome_completo} marcado como presente novamente!`, 'success');
+      ctx.refreshBootstrap().catch(() => {});
+      return true;
+    } catch (err) {
+      if (err.code === 'INVALID_ACTION') {
+        showToast('Atualize e republique o backend (Code.gs) no Google Apps Script para habilitar o retorno de aluno ausente para presente.', 'danger', 6500);
+      } else {
+        showToast(err.message, 'danger', 5000);
+      }
+      return false;
+    }
   }
 
   async function saveStudentResult({ aluno, situacaoProva, origemCorrecao, respostas, metrics }) {
@@ -778,6 +1022,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         if (first?.resultado) {
           await saveLocalResult(first.resultado, uid);
           state.resultadosMap.set(String(aluno.aluno_id), first.resultado);
+          await syncTurmaCacheResult(aluno.aluno_id, first.resultado);
         }
         // Remove qualquer rascunho offline antigo da fila para este aluno/prova (evita sobrescrita reversa)
         const removedPending = await removeSyncQueueByRegistro(`${state.provaId}__${aluno.aluno_id}`, uid);
@@ -785,9 +1030,11 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           await ctx.updateSyncIndicator();
         }
         showToast(
-          isDirectOfficial
-            ? `Salvo diretamente em Resultados Oficiais (${aluno.nome_completo})!`
-            : `Enviado para validação SEMED (${aluno.nome_completo})!`,
+          situacaoProva === 'AUSENTE'
+            ? `${aluno.nome_completo} marcado como ausente.`
+            : situacaoProva === 'TRANSFERIDO'
+              ? `${aluno.nome_completo} marcado como transferido.`
+              : `Correção aprovada e salva (${aluno.nome_completo})! Aguardando oficialização da turma.`,
           'success'
         );
         ctx.refreshBootstrap().catch(() => {});

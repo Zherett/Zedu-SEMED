@@ -532,12 +532,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   transition: transform 0.06s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
-.btn:active { transform: scale(0.985); }
+.btn:active:not(:disabled) { transform: scale(0.985); }
 .btn:hover:not(:disabled) {
   background: var(--bg-elevated);
   border-color: var(--border-strong);
 }
-.btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+.btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  box-shadow: none;
+  filter: grayscale(0.35);
+}
 
 .btn-primary {
   background: var(--accent);
@@ -570,6 +575,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: #FFFFFF;
 }
 .btn-danger:hover:not(:disabled) { filter: brightness(0.95); }
+
+.btn-ausente-active {
+  background: #DC2626;
+  border-color: #EF4444;
+  color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28);
+}
+.btn-ausente-active:hover:not(:disabled) {
+  background: #B91C1C;
+  border-color: #DC2626;
+  color: #FFFFFF;
+}
+
+.student-card-ausente {
+  border-color: rgba(239, 68, 68, 0.38);
+}
 
 .btn-ghost {
   background: transparent;

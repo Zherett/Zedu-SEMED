@@ -1,17 +1,19 @@
 // ============================================================================
-// Homologação SEMED (Split-View por Turma + Aprovação em Lote + Inspeção + Estorno)
-// Troca de turmas na coluna lateral é instantânea (zero re-fetch desnecessário).
+// Homologação SEMED (Split-View por Turma + Oficialização em Bloco + Reabertura)
+// - Quem corrige valida/aprova a prova individual na tela de Correção
+// - ADM / SEMED inspeciona a turma e oficializa o lote inteiro (exige 100% de coleta)
+// - Somente após a oficialização da turma os dados entram em Resultados_Oficiais
 // ============================================================================
 
 import { apiCall } from '../api.js';
 import { PERFIS, getSerieLabel } from '../config.js';
 import { icon } from '../icons.js';
 import {
-  badgeForColeta, badgeForOficial, badgeForValidation, calcularMetricasPorArea,
+  badgeForColeta, badgeForOficial, calcularMetricasPorArea,
   esc, formatNumber, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
 } from '../utils.js';
 
-export async function renderValidacaoView(container, ctx) {
+export async function renderValidacaoView(container, ctx, preset = {}) {
   const { user, catalog } = ctx;
   const isApprover = user.perfil === PERFIS.ADM || user.perfil === PERFIS.TECNICO_SEMED;
 
@@ -19,9 +21,9 @@ export async function renderValidacaoView(container, ctx) {
   const turmasMap = new Map((catalog.turmas || []).map((t) => [t.turma_id, t]));
   const provasMap = new Map((catalog.provas || []).map((p) => [p.prova_id, p]));
 
-  let selectedProva = '';
-  let selectedEscola = '';
-  let selectedGroupKey = '';
+  let selectedProva = preset.provaId || '';
+  let selectedEscola = isApprover ? (preset.escolaId || '') : '';
+  let selectedGroupKey = preset.provaId && preset.turmaId ? `${preset.provaId}__${preset.turmaId}` : '';
   let data = { enviados: [], oficiais: [], status_turmas: [], alunos: [] };
 
   async function loadData() {
@@ -39,6 +41,19 @@ export async function renderValidacaoView(container, ctx) {
     const alunosMap = new Map((data.alunos || []).map((a) => [String(a.aluno_id), a]));
     const statusMap = new Map((data.status_turmas || []).map((s) => [String(s.chave_id), s]));
 
+    const ativosPorTurma = new Map();
+    for (const a of data.alunos || []) {
+      if (String(a.situacao_matricula) !== 'ATIVO') continue;
+      const tid = String(a.turma_id);
+      ativosPorTurma.set(tid, (ativosPorTurma.get(tid) || 0) + 1);
+    }
+
+    const oficiaisPorGrupo = new Map();
+    for (const o of data.oficiais || []) {
+      const key = `${o.prova_id}__${o.turma_id}`;
+      oficiaisPorGrupo.set(key, (oficiaisPorGrupo.get(key) || 0) + 1);
+    }
+
     const groupsMap = new Map();
     for (const r of data.enviados || []) {
       if (isApprover && selectedEscola && String(r.escola_id) !== String(selectedEscola)) continue;
@@ -50,21 +65,50 @@ export async function renderValidacaoView(container, ctx) {
           escola_id: r.escola_id,
           turma_id: r.turma_id,
           itens: [],
-          pendentes: 0,
           rejeitados: 0,
-          aprovados: 0,
           ausentes: 0
         });
       }
       const g = groupsMap.get(key);
       g.itens.push(r);
-      if (r.status_validacao === 'PENDENTE_APROVACAO') g.pendentes++;
       if (r.status_validacao === 'REJEITADO') g.rejeitados++;
-      if (r.status_validacao === 'APROVADO') g.aprovados++;
       if (r.situacao_prova === 'AUSENTE' || r.situacao_prova === 'TRANSFERIDO') g.ausentes++;
     }
 
-    const groups = Array.from(groupsMap.values()).sort((a, b) => (b.pendentes + b.rejeitados) - (a.pendentes + a.rejeitados));
+    const groups = Array.from(groupsMap.values()).map((g) => {
+      const st = statusMap.get(g.key);
+      const totalAtivos = st ? Number(st.total_alunos_ativos || 0) : (ativosPorTurma.get(String(g.turma_id)) || 0);
+      const totalLancados = st ? Number(st.total_enviados || 0) : g.itens.length;
+      const faltantes = Math.max(0, totalAtivos - totalLancados);
+      const coletaConcluida = totalAtivos > 0 && totalLancados >= totalAtivos && g.rejeitados === 0;
+      const oficialCount = oficiaisPorGrupo.get(g.key) || 0;
+      const isHomologada = Boolean(st?.status_oficial === 'HOMOLOGADA' && oficialCount > 0 && faltantes === 0 && g.rejeitados === 0);
+      const hasOficiais = oficialCount > 0;
+      g.itens.sort((a, b) => {
+        const na = alunosMap.get(String(a.aluno_id))?.nome_completo || a.aluno_id;
+        const nb = alunosMap.get(String(b.aluno_id))?.nome_completo || b.aluno_id;
+        return String(na).localeCompare(String(nb), 'pt-BR');
+      });
+      return {
+        ...g,
+        st,
+        totalAtivos,
+        totalLancados,
+        faltantes,
+        coletaConcluida,
+        oficialCount,
+        isHomologada,
+        hasOficiais
+      };
+    }).sort((a, b) => {
+      const rank = (x) => {
+        if (!x.isHomologada && x.coletaConcluida) return 0; // Prontas para oficializar primeiro
+        if (!x.isHomologada) return 1;                      // Em coleta / parciais depois
+        return 2;                                           // Já oficializadas por último
+      };
+      return rank(a) - rank(b);
+    });
+
     if (!groups.some((g) => g.key === selectedGroupKey)) {
       selectedGroupKey = groups[0]?.key || '';
     }
@@ -105,18 +149,24 @@ export async function renderValidacaoView(container, ctx) {
               const escObj = escolasMap.get(g.escola_id);
               const trmObj = turmasMap.get(g.turma_id);
               const prvObj = provasMap.get(g.prova_id);
-              const st = statusMap.get(g.key);
+              const topBadge = g.isHomologada
+                ? `<span class="badge badge-success"><span class="badge-dot"></span>Oficializada</span>`
+                : g.rejeitados > 0
+                  ? `<span class="badge badge-danger"><span class="badge-dot"></span>Com Rejeições</span>`
+                  : g.coletaConcluida
+                    ? `<span class="badge badge-warning"><span class="badge-dot"></span>Pendente</span>`
+                    : `<span class="badge badge-neutral tabular-nums"><span class="badge-dot"></span>${g.totalLancados}/${g.totalAtivos}</span>`;
               return `
                 <button class="turma-queue-item ${g.key === selectedGroupKey ? 'active' : ''}" data-grp="${esc(g.key)}">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;width:100%;">
                     <strong>${esc(trmObj?.nome_turma || g.turma_id)}</strong>
-                    ${g.pendentes > 0 ? `<span class="badge badge-warning"><span class="badge-dot"></span>${g.pendentes} pend.</span>` : (g.rejeitados > 0 ? `<span class="badge badge-danger"><span class="badge-dot"></span>${g.rejeitados} rej.</span>` : `<span class="badge badge-success"><span class="badge-dot"></span>OK</span>`)}
+                    ${topBadge}
                   </div>
                   <div style="font-size:12px;color:var(--text-secondary);">${esc(escObj?.nome_escola || g.escola_id)}</div>
                   <div style="font-size:11.5px;color:var(--text-secondary);">${esc(prvObj?.titulo || g.prova_id)}</div>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
-                    ${st ? badgeForColeta(st.status_coleta) : ''}
-                    ${st ? badgeForOficial(st.status_oficial) : ''}
+                    ${g.st ? badgeForColeta(g.st.status_coleta) : ''}
+                    ${g.st ? badgeForOficial(g.st.status_oficial) : ''}
                   </div>
                 </button>
               `;
@@ -124,7 +174,7 @@ export async function renderValidacaoView(container, ctx) {
           </div>
 
           <div class="card">
-            ${activeGroup ? renderGroupDetail(activeGroup, { escolasMap, turmasMap, provasMap, alunosMap, statusMap, isApprover }) : ''}
+            ${activeGroup ? renderGroupDetail(activeGroup, { escolasMap, turmasMap, provasMap, alunosMap, isApprover }) : ''}
           </div>
         </div>
       `}
@@ -153,25 +203,120 @@ export async function renderValidacaoView(container, ctx) {
     });
 
     if (activeGroup) {
-      container.querySelector('#btn-approve-turma')?.addEventListener('click', async () => {
-        if (!confirm(`Aprovar todos os ${activeGroup.pendentes} registros pendentes desta turma para Resultados Oficiais?`)) return;
-        const btn = container.querySelector('#btn-approve-turma');
-        const originalText = btn.textContent;
-        btn.disabled = true;
-        btn.textContent = 'Homologando turma...';
-        try {
-          const res = await apiCall('aprovarResultadosLote', {
-            prova_id: activeGroup.prova_id,
-            turma_id: activeGroup.turma_id
-          });
-          showToast(`${res.aprovados} resultado(s) homologado(s) em Resultados Oficiais!`, 'success');
-          await ctx.refreshBootstrap();
-          if (await loadData()) renderUI();
-        } catch (err) {
-          showToast(err.message, 'danger');
-          btn.disabled = false;
-          btn.textContent = originalText;
+      const escObj = escolasMap.get(activeGroup.escola_id);
+      const trmObj = turmasMap.get(activeGroup.turma_id);
+      const prvObj = provasMap.get(activeGroup.prova_id);
+
+      container.querySelector('#btn-approve-turma')?.addEventListener('click', () => {
+        if (!activeGroup.coletaConcluida) {
+          showToast(`A coleta precisa estar 100% concluída antes de oficializar (faltam ${activeGroup.faltantes} aluno(s) ativo(s)).`, 'warning', 4500);
+          return;
         }
+        const presentes = activeGroup.itens.filter((r) => r.situacao_prova === 'PRESENTE' && r.nota !== '');
+        const mediaPresentes = presentes.length > 0
+          ? presentes.reduce((s, r) => s + Number(r.nota || 0), 0) / presentes.length
+          : null;
+
+        openModal({
+          title: 'Validar e Oficializar Turma',
+          bodyHtml: `
+            <p style="margin:0 0 10px;font-size:14px;">
+              Deseja oficializar os resultados da turma <strong>${esc(trmObj?.nome_turma || activeGroup.turma_id)}</strong> (${esc(escObj?.nome_escola || activeGroup.escola_id)}) na prova <strong>${esc(prvObj?.titulo || activeGroup.prova_id)}</strong>?
+            </p>
+            <div class="alert-banner info" style="margin-bottom:10px;">
+              <span style="color:var(--accent);margin-top:1px;">${icon('check-circle', { size: 17 })}</span>
+              <div style="font-size:12.5px;">
+                <div><strong>Resumo da Turma:</strong> ${activeGroup.itens.length} aluno(s) conferido(s) • ${presentes.length} presente(s) • ${activeGroup.ausentes} ausente(s)/transf.${mediaPresentes !== null ? ` • Média: <strong>${formatNumber(mediaPresentes)}</strong>` : ''}</div>
+                <div style="margin-top:4px;">Ao confirmar, os resultados desta turma serão publicados oficialmente no <strong>Painel & Relatórios</strong>.</div>
+              </div>
+            </div>
+          `,
+          footerHtml: `
+            <button type="button" class="btn" id="cancel-ofc-turma">Cancelar</button>
+            <button type="button" class="btn btn-success" id="confirm-ofc-turma">${icon('check-circle', { size: 15 })} Sim, Oficializar Turma</button>
+          `,
+          onMount: (root, close) => {
+            const btnCancel = root.querySelector('#cancel-ofc-turma');
+            const btnConfirm = root.querySelector('#confirm-ofc-turma');
+            btnCancel?.addEventListener('click', close);
+            btnConfirm?.addEventListener('click', async () => {
+              btnConfirm.disabled = true;
+              if (btnCancel) btnCancel.disabled = true;
+              btnConfirm.textContent = 'Oficializando turma...';
+              try {
+                const res = await apiCall('aprovarResultadosLote', {
+                  prova_id: activeGroup.prova_id,
+                  turma_id: activeGroup.turma_id
+                });
+                showToast(`Turma oficializada! ${res.aprovados} resultado(s) publicados no Painel & Relatórios Oficiais.`, 'success', 4500);
+                close();
+                await ctx.refreshBootstrap();
+                if (await loadData()) renderUI();
+              } catch (err) {
+                showToast(err.message, 'danger', 5000);
+                btnConfirm.disabled = false;
+                if (btnCancel) btnCancel.disabled = false;
+                btnConfirm.innerHTML = `${icon('check-circle', { size: 15 })} Sim, Oficializar Turma`;
+              }
+            });
+          }
+        });
+      });
+
+      container.querySelector('#btn-reopen-turma')?.addEventListener('click', () => {
+        openModal({
+          title: 'Reabrir Turma Oficializada',
+          bodyHtml: `
+            <div class="alert-banner warning" style="margin-bottom:12px;">
+              <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+              <div style="font-size:12.5px;">
+                <strong style="color:var(--warning-text);">Atenção:</strong> os resultados de <strong>${esc(trmObj?.nome_turma || activeGroup.turma_id)}</strong> serão removidos temporariamente de <strong>Resultados Oficiais</strong> (Painel & Relatórios) até que a turma seja oficializada novamente.
+              </div>
+            </div>
+            <p style="margin:0 0 10px;font-size:13.5px;color:var(--text-secondary);">
+              Após reabrir, a turma voltará ao status <strong>Pendente de Oficialização</strong> e os lançamentos poderão ser editados normalmente em <strong>Corrigir Provas</strong>.
+            </p>
+            <div class="field">
+              <label>Motivo da reabertura (opcional)</label>
+              <input class="input" id="reopen-motivo-inp" placeholder="Ex.: Ajuste de cartão ou presença de aluno" />
+            </div>
+          `,
+          footerHtml: `
+            <button type="button" class="btn" id="cancel-reopen">Cancelar</button>
+            <button type="button" class="btn btn-warning" id="confirm-reopen">${icon('refresh', { size: 15 })} Sim, Reabrir Turma</button>
+          `,
+          onMount: (root, close) => {
+            const btnCancel = root.querySelector('#cancel-reopen');
+            const btnConfirm = root.querySelector('#confirm-reopen');
+            btnCancel?.addEventListener('click', close);
+            btnConfirm?.addEventListener('click', async () => {
+              const motivo = root.querySelector('#reopen-motivo-inp')?.value.trim() || '';
+              btnConfirm.disabled = true;
+              if (btnCancel) btnCancel.disabled = true;
+              btnConfirm.textContent = 'Reabrindo turma...';
+              try {
+                await apiCall('reabrirTurma', {
+                  prova_id: activeGroup.prova_id,
+                  turma_id: activeGroup.turma_id,
+                  motivo
+                });
+                showToast('Turma reaberta! Agora ela está liberada para ajustes e nova oficialização.', 'warning', 4500);
+                close();
+                await ctx.refreshBootstrap();
+                if (await loadData()) renderUI();
+              } catch (err) {
+                if (err.code === 'INVALID_ACTION') {
+                  showToast('Atualize e republique o backend (Code.gs) no Google Apps Script para habilitar a reabertura de turmas.', 'danger', 6500);
+                } else {
+                  showToast(err.message, 'danger', 5000);
+                }
+                btnConfirm.disabled = false;
+                if (btnCancel) btnCancel.disabled = false;
+                btnConfirm.innerHTML = `${icon('refresh', { size: 15 })} Sim, Reabrir Turma`;
+              }
+            });
+          }
+        });
       });
 
       container.querySelectorAll('[data-inspect-res]').forEach((b) => {
@@ -179,9 +324,8 @@ export async function renderValidacaoView(container, ctx) {
           const rec = activeGroup.itens.find((x) => x.registro_id === b.dataset.inspectRes);
           if (!rec) return;
           const aluno = alunosMap.get(String(rec.aluno_id));
-          const prvObj = provasMap.get(String(rec.prova_id));
-          const areas = prvObj ? getProvaAreas(prvObj) : [];
           const list = safeJsonParse(rec.respostas_lidas_json, []);
+          const areas = prvObj ? getProvaAreas(prvObj) : [];
           const isMasked = rec.situacao_prova === 'PRESENTE' && (rec.nota === '' || rec.nota === null || rec.nota === undefined);
           const areaMetrics = (!isMasked && prvObj && areas.length > 1 && list.length > 0)
             ? calcularMetricasPorArea(prvObj, list)
@@ -230,79 +374,6 @@ export async function renderValidacaoView(container, ctx) {
         });
       });
 
-      container.querySelectorAll('[data-approve-one]').forEach((b) => {
-        b.addEventListener('click', async () => {
-          b.disabled = true;
-          try {
-            await apiCall('aprovarResultadosLote', { registro_ids: [b.dataset.approveOne] });
-            showToast('Resultado aprovado para a tabela oficial!', 'success');
-            await ctx.refreshBootstrap();
-            if (await loadData()) renderUI();
-          } catch (err) {
-            showToast(err.message, 'danger');
-            b.disabled = false;
-          }
-        });
-      });
-
-      container.querySelectorAll('[data-reject-one]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const regId = b.dataset.rejectOne;
-          const rec = activeGroup.itens.find((x) => x.registro_id === regId);
-          const jaAprovado = rec?.status_validacao === 'APROVADO';
-
-          openModal({
-            title: jaAprovado ? 'Estornar e Rejeitar Resultado Oficial' : 'Rejeitar Resultado Enviado',
-            bodyHtml: `
-              ${jaAprovado ? `
-                <div class="alert-banner danger" style="margin-bottom:12px;">
-                  <span style="color:var(--danger-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
-                  <div>
-                    <strong style="color:var(--danger-text);font-size:12.5px;">Atenção: este registro já está em Resultados Oficiais!</strong>
-                    <p style="margin:4px 0 0;font-size:12.5px;">Confirmar a rejeição removerá (estornará) automaticamente este aluno de <strong>Resultados_Oficiais</strong> e devolverá à escola com log de auditoria.</p>
-                  </div>
-                </div>
-              ` : ''}
-              <p style="margin-top:0;font-size:13px;color:var(--text-secondary);">
-                Informe o motivo da rejeição. A escola verá esta observação e a turma voltará para status <strong>Com Rejeições</strong> até o reenvio.
-              </p>
-              <div class="field">
-                <label>Observação SEMED (obrigatória) *</label>
-                <textarea class="textarea" id="rej-obs-txt" placeholder="Ex.: Cartão ilegível nas questões 12 a 15, favor reescanear."></textarea>
-              </div>
-            `,
-            footerHtml: `<button class="btn" id="cancel-rej">Cancelar</button><button class="btn btn-danger" id="ok-rej">${jaAprovado ? 'Estornar e Rejeitar' : 'Confirmar Rejeição'}</button>`,
-            onMount: (root, close) => {
-              root.querySelector('#cancel-rej').addEventListener('click', close);
-              root.querySelector('#ok-rej').addEventListener('click', async () => {
-                const obs = root.querySelector('#rej-obs-txt').value.trim();
-                if (obs.length < 5) return showToast('Informe uma justificativa de pelo menos 5 caracteres.', 'warning');
-                const btn = root.querySelector('#ok-rej');
-                const origLabel = btn.textContent;
-                btn.disabled = true;
-                btn.textContent = 'Processando...';
-                try {
-                  const res = await apiCall('rejeitarResultado', { registro_id: regId, observacao_semed: obs });
-                  showToast(
-                    res.estornado_oficiais
-                      ? 'Registro estornado de Resultados Oficiais e devolvido à escola.'
-                      : 'Resultado rejeitado e devolvido à escola.',
-                    'warning'
-                  );
-                  await ctx.refreshBootstrap();
-                  close();
-                  if (await loadData()) renderUI();
-                } catch (err) {
-                  showToast(err.message, 'danger');
-                  btn.disabled = false;
-                  btn.textContent = origLabel;
-                }
-              });
-            }
-          });
-        });
-      });
-
       container.querySelectorAll('[data-fix-escola]').forEach((b) => {
         b.addEventListener('click', () => {
           ctx.navigate('correcao', {
@@ -318,16 +389,17 @@ export async function renderValidacaoView(container, ctx) {
   if (await loadData()) renderUI();
 }
 
-function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap, statusMap, isApprover }) {
+function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap, isApprover }) {
   const escObj = escolasMap.get(group.escola_id);
   const trmObj = turmasMap.get(group.turma_id);
   const prvObj = provasMap.get(group.prova_id);
-  const st = statusMap.get(group.key);
 
   const presentes = group.itens.filter((r) => r.situacao_prova === 'PRESENTE' && r.nota !== '');
   const mediaPresentes = presentes.length > 0
     ? presentes.reduce((s, r) => s + Number(r.nota || 0), 0) / presentes.length
     : null;
+
+  const pctColeta = group.totalAtivos > 0 ? Math.min(100, Math.round((group.totalLancados / group.totalAtivos) * 100)) : 0;
 
   return `
     <div class="card-header">
@@ -335,10 +407,43 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
         <h3 class="card-title">${esc(trmObj?.nome_turma || group.turma_id)} — ${esc(escObj?.nome_escola || group.escola_id)}</h3>
         <p class="card-subtitle">${esc(prvObj?.titulo || group.prova_id)} • ${group.itens.length} envio(s) • ${group.ausentes} ausente(s)/transf.</p>
       </div>
-      ${isApprover && group.pendentes > 0 ? `
-        <button class="btn btn-success" id="btn-approve-turma">${icon('check', { size: 15 })} Aprovar Turma Inteira (${group.pendentes})</button>
+      ${isApprover ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${group.isHomologada ? `
+            <button class="btn btn-warning" id="btn-reopen-turma">${icon('refresh', { size: 15 })} Reabrir Turma</button>
+          ` : `
+            ${group.hasOficiais ? `<button class="btn btn-sm" id="btn-reopen-turma" title="Remove registros parciais dos Oficiais para reiniciar a oficialização">${icon('refresh', { size: 14 })} Reabrir Turma</button>` : ''}
+            <button class="btn btn-success" id="btn-approve-turma" ${!group.coletaConcluida ? 'disabled title="Disponível somente quando 100% dos alunos ativos forem lançados"' : ''}>
+              ${icon('check-circle', { size: 15 })} Validar e Oficializar Turma
+            </button>
+          `}
+        </div>
       ` : ''}
     </div>
+
+    ${group.isHomologada ? `
+      <div class="alert-banner info" style="margin-bottom:14px;">
+        <span style="color:var(--success);margin-top:1px;">${icon('check-circle', { size: 17 })}</span>
+        <div style="font-size:12.5px;">
+          <strong>Turma Oficializada:</strong> os resultados desta turma já estão publicados no <strong>Painel & Relatórios Oficiais</strong>.${isApprover ? ' Caso precise corrigir algum aluno, clique em <strong>Reabrir Turma</strong>.' : ''}
+        </div>
+      </div>
+    ` : !group.coletaConcluida ? `
+      <div class="alert-banner warning" style="margin-bottom:14px;">
+        <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 17 })}</span>
+        <div style="font-size:12.5px;">
+          <strong>Coleta em andamento (${group.totalLancados} de ${group.totalAtivos} alunos ativos — faltam ${group.faltantes}):</strong>
+          a oficialização da turma será liberada somente quando 100% dos alunos ativos estiverem lançados (presentes, ausentes ou transferidos).
+        </div>
+      </div>
+    ` : isApprover ? `
+      <div class="alert-banner info" style="margin-bottom:14px;">
+        <span style="color:var(--accent);margin-top:1px;">${icon('info', { size: 17 })}</span>
+        <div style="font-size:12.5px;">
+          <strong>Pronta para Oficialização (100% coletada):</strong> todas as provas individuais abaixo já foram conferidas por quem corrigiu. Inspecione se desejar e clique em <strong>Validar e Oficializar Turma</strong> para enviar ao Painel & Relatórios Oficiais.
+        </div>
+      </div>
+    ` : ''}
 
     <div class="grid grid-4" style="margin-bottom:14px;">
       <div class="kpi-card">
@@ -347,16 +452,17 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
         <span class="kpi-foot">${presentes.length} presente(s)</span>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Pendentes</span>
-        <span class="kpi-value" style="color:var(--warning);">${group.pendentes}</span>
+        <span class="kpi-label">Coleta da Turma</span>
+        <span class="kpi-value tabular-nums" style="color:${group.coletaConcluida ? 'var(--success)' : 'var(--warning)'};">${group.totalLancados}/${group.totalAtivos}</span>
+        <span class="kpi-foot">${group.coletaConcluida ? '100% concluída' : `${pctColeta}% • falta(m) ${group.faltantes}`}</span>
       </div>
       <div class="kpi-card">
         <span class="kpi-label">Coleta</span>
-        <div style="margin-top:4px;">${st ? badgeForColeta(st.status_coleta) : '-'}</div>
+        <div style="margin-top:4px;">${group.st ? badgeForColeta(group.st.status_coleta) : '-'}</div>
       </div>
       <div class="kpi-card">
-        <span class="kpi-label">Homologação</span>
-        <div style="margin-top:4px;">${st ? badgeForOficial(st.status_oficial) : '-'}</div>
+        <span class="kpi-label">Oficialização</span>
+        <div style="margin-top:4px;">${group.st ? badgeForOficial(group.st.status_oficial) : badgeForOficial('PENDENTE')}</div>
       </div>
     </div>
 
@@ -367,7 +473,7 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
             <th>Aluno</th>
             <th>Situação / Origem</th>
             <th>Nota / %</th>
-            <th>Status</th>
+            <th>Conferência</th>
             <th>Ações</th>
           </tr>
         </thead>
@@ -375,6 +481,16 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
           ${group.itens.map((r) => {
             const aluno = alunosMap.get(String(r.aluno_id));
             const isMasked = r.situacao_prova === 'PRESENTE' && (r.nota === '' || r.nota === null || r.nota === undefined);
+            const sitBadgeCls = r.situacao_prova === 'PRESENTE'
+              ? 'badge-accent'
+              : (r.situacao_prova === 'AUSENTE' ? 'badge-danger' : 'badge-neutral');
+            const confBadge = r.status_validacao === 'REJEITADO'
+              ? '<span class="badge badge-danger"><span class="badge-dot"></span>Rejeitado</span>'
+              : r.situacao_prova === 'AUSENTE'
+                ? '<span class="badge badge-danger"><span class="badge-dot"></span>Ausente</span>'
+                : r.situacao_prova === 'TRANSFERIDO'
+                  ? '<span class="badge badge-neutral"><span class="badge-dot"></span>Transferido</span>'
+                  : '<span class="badge badge-success"><span class="badge-dot"></span>Aprovado</span>';
             return `
               <tr>
                 <td>
@@ -382,7 +498,7 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
                   ${r.observacao_semed ? `<div style="font-size:11.5px;color:var(--danger);margin-top:3px;">Obs.: ${esc(r.observacao_semed)}</div>` : ''}
                 </td>
                 <td>
-                  <span class="badge ${r.situacao_prova === 'PRESENTE' ? 'badge-accent' : 'badge-neutral'}">${esc(r.situacao_prova)}</span>
+                  <span class="badge ${sitBadgeCls}">${esc(r.situacao_prova)}</span>
                   <span class="badge badge-neutral">${esc(r.origem_correcao)}</span>
                 </td>
                 <td class="tabular-nums">
@@ -392,16 +508,11 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
                       ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Sigiloso</span>`
                       : `<strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%)`}
                 </td>
-                <td>${badgeForValidation(r.status_validacao)}</td>
+                <td>${confBadge}</td>
                 <td>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button class="btn btn-sm" data-inspect-res="${esc(r.registro_id)}" title="Ver marcações questão a questão">${icon('eye', { size: 14 })} Respostas</button>
-                    ${isApprover ? `
-                      ${r.status_validacao !== 'APROVADO' ? `<button class="btn btn-sm btn-success" data-approve-one="${esc(r.registro_id)}">Aprovar</button>` : ''}
-                      ${r.status_validacao !== 'REJEITADO' ? `<button class="btn btn-sm btn-danger" data-reject-one="${esc(r.registro_id)}">${r.status_validacao === 'APROVADO' ? 'Estornar/Rejeitar' : 'Rejeitar'}</button>` : ''}
-                    ` : `
-                      ${r.status_validacao === 'REJEITADO' ? `<button class="btn btn-sm btn-primary" data-fix-escola="${esc(r.registro_id)}">Re-corrigir</button>` : ''}
-                    `}
+                    ${!isApprover && r.status_validacao === 'REJEITADO' ? `<button class="btn btn-sm btn-primary" data-fix-escola="${esc(r.registro_id)}">Re-corrigir</button>` : ''}
                   </div>
                 </td>
               </tr>

@@ -471,8 +471,8 @@ export async function renderDashboardView(container, ctx) {
         <div class="field">
           <label>Escopo dos Dados</label>
           <select class="select" id="dash-escopo">
-            <option value="OFICIAIS" ${filters.escopo === 'OFICIAIS' ? 'selected' : ''}>Somente Oficiais (Homologados)</option>
-            <option value="PREVIA" ${filters.escopo === 'PREVIA' ? 'selected' : ''}>Prévia Geral (Inclui Pendentes)</option>
+            <option value="OFICIAIS" ${filters.escopo === 'OFICIAIS' ? 'selected' : ''}>Somente Oficiais (Turmas Oficializadas)</option>
+            <option value="PREVIA" ${filters.escopo === 'PREVIA' ? 'selected' : ''}>Prévia Geral (Inclui Não Oficializadas)</option>
           </select>
         </div>
         <div class="field">

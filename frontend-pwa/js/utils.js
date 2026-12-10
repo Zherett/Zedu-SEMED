@@ -456,9 +456,11 @@ export function openModal({ title, bodyHtml, footerHtml = '', onMount = null }) 
 
 export function badgeForValidation(status) {
   switch (status) {
-    case 'APROVADO': return '<span class="badge badge-success"><span class="badge-dot"></span>Aprovado</span>';
+    case 'CONFERIDO':
+    case 'APROVADO':
+    case 'PENDENTE_APROVACAO':
+      return '<span class="badge badge-success"><span class="badge-dot"></span>Aprovado</span>';
     case 'REJEITADO': return '<span class="badge badge-danger"><span class="badge-dot"></span>Rejeitado</span>';
-    case 'PENDENTE_APROVACAO': return '<span class="badge badge-warning"><span class="badge-dot"></span>Pendente</span>';
     case 'OFFLINE_PENDENTE': return '<span class="badge badge-accent"><span class="badge-dot"></span>Fila Offline</span>';
     default: return '<span class="badge badge-neutral"><span class="badge-dot"></span>Sem envio</span>';
   }
@@ -475,8 +477,8 @@ export function badgeForColeta(status) {
 
 export function badgeForOficial(status) {
   switch (status) {
-    case 'HOMOLOGADA': return '<span class="badge badge-success"><span class="badge-dot"></span>Homologada</span>';
-    case 'PARCIAL': return '<span class="badge badge-accent"><span class="badge-dot"></span>Parcial</span>';
-    default: return '<span class="badge badge-neutral"><span class="badge-dot"></span>Pendente</span>';
+    case 'HOMOLOGADA': return '<span class="badge badge-success"><span class="badge-dot"></span>Oficializada</span>';
+    case 'PARCIAL': return '<span class="badge badge-warning"><span class="badge-dot"></span>Parcial</span>';
+    default: return '<span class="badge badge-warning"><span class="badge-dot"></span>Pendente</span>';
   }
 }

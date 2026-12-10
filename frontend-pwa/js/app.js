@@ -351,7 +351,7 @@ async function renderShell() {
   const viewSlot = document.getElementById('view-slot');
   if (appState.route === 'dashboard') await renderDashboardView(viewSlot, ctx);
   else if (appState.route === 'correcao') await renderCorrecaoView(viewSlot, ctx, appState.routeParams);
-  else if (appState.route === 'validacao') await renderValidacaoView(viewSlot, ctx);
+  else if (appState.route === 'validacao') await renderValidacaoView(viewSlot, ctx, appState.routeParams);
   else if (appState.route === 'alunos') await renderAlunosView(viewSlot, ctx);
   else if (appState.route === 'cadastros') await renderCadastrosView(viewSlot, ctx);
   else if (appState.route === 'sync') await renderSyncView(viewSlot, ctx);

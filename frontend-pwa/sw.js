@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zensus-v2.5.0';
+const CACHE_NAME = 'zensus-v2.5.2';
 const STATIC_ASSETS = [
   './',
   './index.html',
