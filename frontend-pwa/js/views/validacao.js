@@ -10,7 +10,7 @@ import { PERFIS, getSerieLabel } from '../config.js';
 import { icon } from '../icons.js';
 import {
   badgeForColeta, badgeForOficial, calcularMetricasPorArea,
-  esc, formatNumber, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
+  esc, formatNumber, formatQuestionLabel, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
 } from '../utils.js';
 
 export async function renderValidacaoView(container, ctx, preset = {}) {
@@ -358,7 +358,7 @@ export async function renderValidacaoView(container, ctx, preset = {}) {
                     return `
                       <div class="review-chip ${cls}" style="cursor:default;${qArea ? `border-top:3px solid ${esc(qArea.cor_hex)};` : ''}">
                         <div style="display:flex;justify-content:space-between;width:100%;">
-                          <strong class="tabular-nums">Q${String(q.numero).padStart(2, '0')}</strong>
+                          <strong class="tabular-nums">${esc(formatQuestionLabel(areas, q.numero))}</strong>
                           <span>${q.acertou === true ? icon('check', { size: 13 }) : (q.acertou === false ? icon('x', { size: 13 }) : '')}</span>
                         </div>
                         ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(qArea.nome)}</div>` : ''}

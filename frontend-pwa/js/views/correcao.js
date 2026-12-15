@@ -13,11 +13,13 @@ import {
   listLocalResultsByProvaTurma, removeLocalResult, removeSyncQueueByRegistro, saveLocalResult
 } from '../offline-db.js';
 import { openOmrScanner } from '../omr/camera-ui.js';
+import { isSemedLayout } from '../omr/templates.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
 import { icon } from '../icons.js';
 import {
-  badgeForValidation, calcularMetricasLocal, calcularMetricasPorArea, esc, formatNumber,
-  getAreaForQuestion, getProvaAreas, openModal, safeJsonParse, showToast
+  badgeForValidation, calcularMetricasLocal, calcularMetricasPorArea, esc, formatAreaRangeLabel,
+  formatNumber, formatQuestionLabel, getAreaForQuestion, getProvaAreas, openModal, safeJsonParse,
+  showToast
 } from '../utils.js';
 
 export async function renderCorrecaoView(container, ctx, preset = {}) {
@@ -205,7 +207,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         ${prova && state.turmaId ? `
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-sm" id="btn-download-offline" title="Baixar alunos e prova para corrigir sem internet">${icon('inbox-down', { size: 15 })} Salvar p/ Offline</button>
-            <button class="btn btn-sm" id="btn-print-sheet">${icon('printer', { size: 15 })} Cartão A4</button>
+            <button class="btn btn-sm" id="btn-print-sheet">${icon(isSemedLayout(prova.layout_cartao_id) ? 'image' : 'printer', { size: 15 })} ${isSemedLayout(prova.layout_cartao_id) ? 'Cartão (PNG)' : 'Cartão A4'}</button>
           </div>
         ` : ''}
       </div>
@@ -459,6 +461,9 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         if (omrRes.uncertainCount > 0) {
           showToast(`${omrRes.uncertainCount} questão(ões) com leitura incerta/rasura destacada(s) em amarelo para revisão.`, 'warning', 5000);
         }
+        if (Array.isArray(omrRes.extraMarkedSlots) && omrRes.extraMarkedSlots.length > 0) {
+          showToast(`Aviso: marcação fora da faixa da prova ignorada (${omrRes.extraMarkedSlots.slice(0, 4).join(', ')}).`, 'info', 5000);
+        }
         render();
       },
       onSwitchManual: () => startManualForAluno(aluno),
@@ -508,18 +513,19 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         ? `<div style="display:flex;align-items:center;gap:8px;padding:7px 12px;margin:10px 0 6px;border-radius:8px;background:var(--bg-elevated);border-left:4px solid ${esc(area.cor_hex)};font-size:12.5px;font-weight:800;">
             <span style="width:9px;height:9px;border-radius:50%;background:${esc(area.cor_hex)};display:inline-block;"></span>
             <span>${esc(area.nome)}</span>
-            <span style="margin-left:auto;font-size:11.5px;color:var(--text-secondary);font-weight:600;">Q${String(area.inicio).padStart(2, '0')} a Q${String(area.fim).padStart(2, '0')}</span>
+            <span style="margin-left:auto;font-size:11.5px;color:var(--text-secondary);font-weight:600;">${esc(formatAreaRangeLabel(area))}</span>
           </div>`
         : '';
       lastAreaKey = areaKey;
+      const qLabel = formatQuestionLabel(areas, r.numero);
       return `
         ${areaBanner}
         <div class="question-row ${r.marcada ? 'answered' : ''}" id="q-row-${r.numero}">
-          <div class="q-num">Q${String(r.numero).padStart(2, '0')}</div>
+          <div class="q-num">${esc(qLabel)}</div>
           <div class="bubble-group">
             ${letters.map((l) => `
               <button type="button" class="bubble-btn ${r.marcada === l ? 'selected' : ''}"
-                data-qidx="${idx}" data-val="${l}" aria-label="Questão ${r.numero} alternativa ${l}">${l}</button>
+                data-qidx="${idx}" data-val="${l}" aria-label="Questão ${esc(qLabel)} alternativa ${l}">${l}</button>
             `).join('')}
           </div>
           <div class="special-group">
@@ -678,7 +684,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
                 <div style="padding:10px 12px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);border-left:4px solid ${esc(am.cor_hex)};">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                     <strong style="font-size:13px;">${esc(am.nome)}</strong>
-                    <span style="font-size:11px;color:var(--text-secondary);">Q${am.inicio}–Q${am.fim}</span>
+                    <span style="font-size:11px;color:var(--text-secondary);">${esc(formatAreaRangeLabel(am))}</span>
                   </div>
                   <div class="tabular-nums" style="font-size:15px;font-weight:800;margin-top:4px;">
                     ${am.gabaritoDisponivel ? `${am.acertos}/${am.total_questoes} (${formatNumber(am.aproveitamento_pct, 1)}%)` : `<span class="inline-icon-text">${icon('lock', { size: 13 })} Sigiloso</span>`}
@@ -709,10 +715,11 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
             const cls = r.lowConfidence
               ? 'warn'
               : (r.marcada === 'BRANCO' ? 'blank' : (r.marcada === 'ANULADA' ? 'err' : (showGabDetails && det?.acertou === true ? 'ok' : (showGabDetails && det?.acertou === false ? 'err' : ''))));
+            const qLabel = formatQuestionLabel(areas, r.numero);
             return `
               <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}" ${qArea ? `style="border-top:3px solid ${esc(qArea.cor_hex)};"` : ''}>
                 <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
-                  <strong class="tabular-nums">Q${String(r.numero).padStart(2, '0')}</strong>
+                  <strong class="tabular-nums">${esc(qLabel)}</strong>
                   <span class="inline-icon-text" style="font-size:11px;">${r.lowConfidence ? `${icon('alert-triangle', { size: 12 })} Revisar` : (showGabDetails && det?.acertou === true ? icon('check', { size: 13 }) : (showGabDetails && det?.acertou === false ? icon('x', { size: 13 }) : ''))}</span>
                 </div>
                 ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${esc(qArea.nome)}</div>` : ''}
@@ -738,8 +745,9 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
       chip.addEventListener('click', () => {
         const idx = Number(chip.dataset.revIdx);
         const cur = state.currentRespostas[idx];
+        const qLabel = formatQuestionLabel(areas, cur.numero);
         openModal({
-          title: `Ajustar Questão ${String(cur.numero).padStart(2, '0')}`,
+          title: `Ajustar ${qLabel}`,
           bodyHtml: `
             <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin:8px 0 14px;">
               ${letters.map((l) => `
@@ -766,6 +774,7 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     });
 
     container.querySelector('#rev-redo-btn').addEventListener('click', () => {
+      state.currentPreviewUrl = ''; // Descarta imagem temporária da RAM
       if (state.currentOrigem === 'OMR') {
         startOmrForAluno(state.currentAluno);
       } else {
@@ -793,6 +802,9 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         btn2.disabled = false;
         return;
       }
+
+      // Descarta imagem temporária imediatamente após aprovação/salvamento
+      state.currentPreviewUrl = '';
 
       if (goNext) {
         const nextPending = state.alunos.find(

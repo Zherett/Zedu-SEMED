@@ -1110,6 +1110,59 @@ table.data-table tbody tr:hover {
   object-fit: cover;
 }
 
+.omr-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.omr-live-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #F8FAFC;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 92vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(6px);
+}
+
+.omr-live-pill.ok {
+  background: rgba(20, 83, 45, 0.90);
+  border-color: #22C55E;
+}
+
+.omr-live-pill.warn {
+  background: rgba(120, 53, 15, 0.90);
+  border-color: #F59E0B;
+}
+
+.omr-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94A3B8;
+  flex-shrink: 0;
+}
+
+.omr-live-pill.ok .omr-live-dot { background: #22C55E; }
+.omr-live-pill.warn .omr-live-dot { background: #F59E0B; }
+
 .omr-guide-box {
   position: absolute;
   width: min(86vw, 480px);
@@ -1118,11 +1171,19 @@ table.data-table tbody tr:hover {
   border: 2px dashed rgba(248, 250, 252, 0.55);
   border-radius: 12px;
   pointer-events: none;
-  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.52);
+  box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.44);
   transition: border-color 0.2s;
+  z-index: 1;
 }
 
-.omr-guide-box.aligned { border-color: var(--success); border-style: solid; }
+.omr-guide-box.landscape {
+  width: min(94vw, 760px);
+  aspect-ratio: 190 / 114;
+  max-height: 66vh;
+}
+
+.omr-guide-box.aligned { border-color: #22C55E; border-style: solid; }
+.omr-guide-box.partial { border-color: #F59E0B; border-style: solid; }
 
 .omr-corner {
   position: absolute;

@@ -182,15 +182,23 @@ export const MATERIA_CORES_PADRAO = [
 export function getProvaAreas(prova) {
   const totalQ = Math.max(1, Number(prova?.total_questoes || 20));
   const parsed = safeJsonParse(prova?.areas_json, null);
+  const isSemedCard = String(prova?.layout_cartao_id || '').trim().toUpperCase() === 'SEMED_2X20_4A';
   if (Array.isArray(parsed) && parsed.length > 0) {
     return parsed
-      .map((a, idx) => ({
-        materia_id: String(a.materia_id || ''),
-        nome: String(a.nome || `Área ${idx + 1}`),
-        cor_hex: String(a.cor_hex || MATERIA_CORES_PADRAO[idx % MATERIA_CORES_PADRAO.length]),
-        inicio: Number(a.inicio || 1),
-        fim: Number(a.fim || totalQ)
-      }))
+      .map((a, idx) => {
+        const bloco = String(a.bloco_cartao || a.sigla || '').trim().toUpperCase();
+        const numeracaoLocal = a.numeracao_local === true || a.numeracao_local === 'true' || isSemedCard;
+        return {
+          materia_id: String(a.materia_id || ''),
+          nome: String(a.nome || `Área ${idx + 1}`),
+          cor_hex: String(a.cor_hex || MATERIA_CORES_PADRAO[idx % MATERIA_CORES_PADRAO.length]),
+          inicio: Number(a.inicio || 1),
+          fim: Number(a.fim || totalQ),
+          bloco_cartao: bloco,
+          sigla: bloco || (numeracaoLocal ? inferAreaSigla(a.nome, idx) : ''),
+          numeracao_local: numeracaoLocal
+        };
+      })
       .sort((x, y) => x.inicio - y.inicio);
   }
   return [{
@@ -198,13 +206,64 @@ export function getProvaAreas(prova) {
     nome: String(prova?.disciplina || 'Geral'),
     cor_hex: '#3B82F6',
     inicio: 1,
-    fim: totalQ
+    fim: totalQ,
+    bloco_cartao: '',
+    sigla: '',
+    numeracao_local: false
   }];
+}
+
+function inferAreaSigla(nome, idx = 0) {
+  const norm = normalizeName(nome);
+  if (norm.includes('MATEM')) return 'MAT';
+  if (norm.includes('PORTUG') || norm.includes('LINGUA')) return 'LP';
+  return norm.slice(0, 3) || `A${idx + 1}`;
 }
 
 export function getAreaForQuestion(areas, numero) {
   const q = Number(numero);
   return (areas || []).find((a) => q >= Number(a.inicio) && q <= Number(a.fim)) || null;
+}
+
+export function getQuestionLocalInfo(areas, numero) {
+  const q = Number(numero);
+  const area = getAreaForQuestion(areas, q);
+  if (area && area.numeracao_local) {
+    const localNumero = Math.max(1, q - Number(area.inicio) + 1);
+    const sigla = area.sigla || area.bloco_cartao || inferAreaSigla(area.nome);
+    return {
+      numero: q,
+      localNumero,
+      sigla,
+      label: `${sigla} ${String(localNumero).padStart(2, '0')}`,
+      shortLabel: String(localNumero).padStart(2, '0'),
+      area
+    };
+  }
+  return {
+    numero: q,
+    localNumero: q,
+    sigla: '',
+    label: `Q${String(q).padStart(2, '0')}`,
+    shortLabel: `Q${String(q).padStart(2, '0')}`,
+    area
+  };
+}
+
+export function formatQuestionLabel(areas, numero) {
+  return getQuestionLocalInfo(areas, numero).label;
+}
+
+export function formatAreaRangeLabel(area) {
+  if (!area) return '';
+  const ini = Number(area.inicio || 1);
+  const fim = Number(area.fim || ini);
+  const qtd = Math.max(0, fim - ini + 1);
+  if (area.numeracao_local) {
+    const sigla = area.sigla || area.bloco_cartao || inferAreaSigla(area.nome);
+    return `${sigla} 1–${qtd}`;
+  }
+  return `Q${ini}–Q${fim}`;
 }
 
 export function autoDistributeAreas(areas, totalQuestoes) {

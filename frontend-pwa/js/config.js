@@ -5,7 +5,7 @@
 
 export const APP_CONFIG = {
   APP_NAME: 'Zensus',
-  APP_VERSION: '2.5.3',
+  APP_VERSION: '2.6.0',
 
   // Cole aqui a URL /exec do seu Google Apps Script publicado como Web App.
   // Também pode ser configurada na tela de Login (ícone de engrenagem) e salva no navegador.

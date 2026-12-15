@@ -13,11 +13,12 @@ import {
   getSerieShortLabel
 } from '../config.js';
 import { openPrintableAnswerSheet } from '../sheet-generator.js';
+import { SEMED_LAYOUT_ID, isSemedLayout } from '../omr/templates.js';
 import { icon } from '../icons.js';
 import {
-  MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatDateTime,
-  getProvaAreas, normalizeName, openModal, safeJsonParse, showToast,
-  validateAreasIntervals
+  MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatAreaRangeLabel,
+  formatDateTime, formatQuestionLabel, getProvaAreas, normalizeName, openModal,
+  safeJsonParse, showToast, validateAreasIntervals
 } from '../utils.js';
 
 export async function renderCadastrosView(container, ctx, initialTab = 'provas') {
@@ -108,7 +109,7 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
                       ${areas.map((a) => `
                         <span class="badge badge-neutral" style="border-color:${esc(a.cor_hex)};color:var(--text-primary);font-size:11px;">
                           <span style="width:7px;height:7px;border-radius:50%;background:${esc(a.cor_hex)};display:inline-block;"></span>
-                          ${esc(a.nome)}${areas.length > 1 ? ` (Q${a.inicio}–Q${a.fim})` : ''}
+                          ${esc(a.nome)}${areas.length > 1 || a.numeracao_local ? ` (${esc(formatAreaRangeLabel(a))})` : ''}
                         </span>
                       `).join('')}
                     </div>
@@ -123,7 +124,7 @@ function renderProvasTab(body, ctx, canEdit, rerender) {
                   <td><span class="badge ${p.status === 'EM_CORRECAO' ? 'badge-success' : (p.status === 'ENCERRADA' ? 'badge-neutral' : 'badge-warning')}"><span class="badge-dot"></span>${esc(PROVA_STATUS_LABELS[p.status] || p.status)}</span></td>
                   <td>
                     <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                      <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">${icon('printer', { size: 14 })} Cartão A4</button>
+                      <button class="btn btn-sm" data-print-prova="${esc(p.prova_id)}">${icon(isSemedLayout(p.layout_cartao_id) ? 'image' : 'printer', { size: 14 })} ${isSemedLayout(p.layout_cartao_id) ? 'Cartão (PNG)' : 'Cartão A4'}</button>
                       ${canEdit ? `<button class="btn btn-sm" data-edit-prova="${esc(p.prova_id)}">Editar</button>` : ''}
                     </div>
                   </td>
@@ -272,8 +273,10 @@ function openMateriaModal(materia, ctx, rerender) {
 
 function openProvaModal(prova, ctx, rerender) {
   const isEdit = Boolean(prova);
-  let totalQuestoes = isEdit ? Number(prova.total_questoes) : APP_CONFIG.PROVA_DEFAULTS.TOTAL_QUESTOES; // padrão 20
-  let alternativasQtd = isEdit ? Number(prova.alternativas_qtd) : APP_CONFIG.PROVA_DEFAULTS.ALTERNATIVAS_QTD; // padrão 4 (A-D)
+  let layoutMode = isEdit
+    ? (isSemedLayout(prova.layout_cartao_id) ? SEMED_LAYOUT_ID : 'MODULAR_CONTINUO')
+    : SEMED_LAYOUT_ID; // Novo padrão: Cartão SEMED (LP 1–20 + MAT 1–20)
+
   const existingGab = isEdit ? safeJsonParse(prova.gabarito_json, []) : [];
 
   const isAtiva = (m) => m && m.ativa !== false && m.ativa !== 'false';
@@ -281,17 +284,77 @@ function openProvaModal(prova, ctx, rerender) {
     const raw = ctx.catalog.materias || [];
     if (raw.length > 0) return raw;
     return [
-      { materia_id: 'MAT_PORTUGUES', nome: 'Português', cor_hex: '#3B82F6', ativa: true },
+      { materia_id: 'MAT_PORTUGUES', nome: 'Língua Portuguesa', cor_hex: '#3B82F6', ativa: true },
       { materia_id: 'MAT_MATEMATICA', nome: 'Matemática', cor_hex: '#22C55E', ativa: true }
     ];
   };
 
-  // Estado inicial das áreas/matérias selecionadas nesta prova
+  const findCatalogMateria = (keyword, fallback) => {
+    const all = getCatalogMaterias();
+    const match = all.find((m) => normalizeName(m.nome).includes(keyword));
+    return match || fallback;
+  };
+
+  const getSemedBlockAreas = (qtdLp, qtdMat) => {
+    const matLp = findCatalogMateria('PORTUG', { materia_id: 'MAT_PORTUGUES', nome: 'Língua Portuguesa', cor_hex: '#3B82F6' });
+    const matMat = findCatalogMateria('MATEM', { materia_id: 'MAT_MATEMATICA', nome: 'Matemática', cor_hex: '#22C55E' });
+    const out = [];
+    let cursor = 1;
+    if (qtdLp > 0) {
+      out.push({
+        materia_id: String(matLp.materia_id || ''),
+        nome: String(matLp.nome || 'Língua Portuguesa'),
+        cor_hex: String(matLp.cor_hex || '#3B82F6'),
+        inicio: cursor,
+        fim: cursor + qtdLp - 1,
+        bloco_cartao: 'LP',
+        sigla: 'LP',
+        numeracao_local: true
+      });
+      cursor += qtdLp;
+    }
+    if (qtdMat > 0) {
+      out.push({
+        materia_id: String(matMat.materia_id || ''),
+        nome: String(matMat.nome || 'Matemática'),
+        cor_hex: String(matMat.cor_hex || '#22C55E'),
+        inicio: cursor,
+        fim: cursor + qtdMat - 1,
+        bloco_cartao: 'MAT',
+        sigla: 'MAT',
+        numeracao_local: true
+      });
+    }
+    return out;
+  };
+
+  // Inicializa quantidades LP/MAT para o modo Cartão Padrão SEMED
+  let semedQtdLp = 20;
+  let semedQtdMat = 20;
+  if (isEdit && layoutMode === SEMED_LAYOUT_ID) {
+    const existingAreas = getProvaAreas(prova);
+    const lpArea = existingAreas.find((a) => a.bloco_cartao === 'LP' || normalizeName(a.nome).includes('PORTUG'));
+    const matArea = existingAreas.find((a) => a.bloco_cartao === 'MAT' || normalizeName(a.nome).includes('MATEM'));
+    semedQtdLp = lpArea ? Math.min(20, Math.max(0, Number(lpArea.fim) - Number(lpArea.inicio) + 1)) : 0;
+    semedQtdMat = matArea ? Math.min(20, Math.max(0, Number(matArea.fim) - Number(matArea.inicio) + 1)) : 0;
+    if (semedQtdLp + semedQtdMat === 0) {
+      semedQtdLp = Math.min(20, Number(prova.total_questoes || 20));
+    }
+  }
+
+  let totalQuestoes = isEdit
+    ? Number(prova.total_questoes)
+    : (layoutMode === SEMED_LAYOUT_ID ? semedQtdLp + semedQtdMat : APP_CONFIG.PROVA_DEFAULTS.TOTAL_QUESTOES);
+  let alternativasQtd = isEdit
+    ? Number(prova.alternativas_qtd)
+    : (layoutMode === SEMED_LAYOUT_ID ? 4 : APP_CONFIG.PROVA_DEFAULTS.ALTERNATIVAS_QTD);
+
+  // Estado inicial das áreas/matérias selecionadas (usado no modo MODULAR_CONTINUO)
   let selectedAreas = isEdit
     ? getProvaAreas(prova).map((a) => ({ ...a }))
     : (() => {
         const ativos = getCatalogMaterias().filter(isAtiva);
-        const first = ativos[0] || { materia_id: 'MAT_PORTUGUES', nome: 'Português', cor_hex: '#3B82F6' };
+        const first = ativos[0] || { materia_id: 'MAT_PORTUGUES', nome: 'Língua Portuguesa', cor_hex: '#3B82F6' };
         return [{
           materia_id: String(first.materia_id || ''),
           nome: String(first.nome),
@@ -320,7 +383,6 @@ function openProvaModal(prova, ctx, rerender) {
       });
     }
     gabaritoState.length = newLen;
-    // Se reduziu de 5 para 4 alternativas, desmarca qualquer 'E' em vez de assumir 'A'
     gabaritoState.forEach((g) => {
       if (!g.anulada_banca && g.resposta && !validLetters.includes(g.resposta)) {
         g.resposta = '';
@@ -358,14 +420,21 @@ function openProvaModal(prova, ctx, rerender) {
             <input class="input" name="nota_maxima" type="number" step="any" min="0.1" value="${esc(prova?.nota_maxima || APP_CONFIG.PROVA_DEFAULTS.NOTA_MAXIMA)}" required />
           </div>
           <div class="field">
-            <label>Alternativas por Questão (Padrão: 4)</label>
+            <label>Modelo de Cartão-Resposta *</label>
+            <select class="select" name="layout_mode" id="prova-layout-select">
+              <option value="${SEMED_LAYOUT_ID}" ${layoutMode === SEMED_LAYOUT_ID ? 'selected' : ''}>Cartão Padrão SEMED (LP 1–20 + MAT 1–20 • A–D)</option>
+              <option value="MODULAR_CONTINUO" ${layoutMode !== SEMED_LAYOUT_ID ? 'selected' : ''}>Cartão Modular Contínuo (Q01–Q60)</option>
+            </select>
+          </div>
+          <div class="field" id="field-alt-wrap">
+            <label>Alternativas por Questão</label>
             <select class="select" name="alternativas_qtd" id="prova-alt-select">
               <option value="4" ${alternativasQtd === 4 ? 'selected' : ''}>4 alternativas (A, B, C, D) — Padrão</option>
               <option value="5" ${alternativasQtd === 5 ? 'selected' : ''}>5 alternativas (A, B, C, D, E)</option>
             </select>
           </div>
-          <div class="field">
-            <label>Quantidade de Questões (Padrão: 20 | 1 a 60)</label>
+          <div class="field" id="field-qtd-wrap">
+            <label>Quantidade de Questões (1 a 60)</label>
             <input class="input" name="total_questoes" id="prova-qtd-input" type="number" min="1" max="60" value="${totalQuestoes}" required />
           </div>
           <div class="field">
@@ -386,7 +455,7 @@ function openProvaModal(prova, ctx, rerender) {
             <strong style="font-size:13.5px;">Gabarito Oficial (clique na letra correta ou marque "Anul. Banca")</strong>
             <span class="badge badge-accent" id="prova-gab-count">${totalQuestoes} questões</span>
           </div>
-          <div id="prova-gab-editor" style="max-height:260px;overflow-y:auto;display:grid;gap:6px;padding-right:4px;"></div>
+          <div id="prova-gab-editor" style="max-height:280px;overflow-y:auto;display:grid;gap:6px;padding-right:4px;"></div>
         </div>
       </form>
     `,
@@ -397,8 +466,11 @@ function openProvaModal(prova, ctx, rerender) {
     onMount: (root, close) => {
       const areasSlot = root.querySelector('#prova-areas-section');
       const editor = root.querySelector('#prova-gab-editor');
+      const layoutSel = root.querySelector('#prova-layout-select');
       const altSel = root.querySelector('#prova-alt-select');
       const qtdInp = root.querySelector('#prova-qtd-input');
+      const altWrap = root.querySelector('#field-alt-wrap');
+      const qtdWrap = root.querySelector('#field-qtd-wrap');
       const countBadge = root.querySelector('#prova-gab-count');
       const saveBtn = root.querySelector('#btn-save-prova');
 
@@ -407,22 +479,64 @@ function openProvaModal(prova, ctx, rerender) {
         String(a.nome || '').trim().toLowerCase() === String(b.nome || '').trim().toLowerCase();
 
       const getNormalizedAreasForValidation = () => {
+        if (layoutMode === SEMED_LAYOUT_ID) {
+          return getSemedBlockAreas(semedQtdLp, semedQtdMat);
+        }
         if (selectedAreas.length === 1) {
           return [{ ...selectedAreas[0], inicio: 1, fim: totalQuestoes }];
         }
         return selectedAreas;
       };
 
+      const syncModeFieldsVisibility = () => {
+        const semed = layoutMode === SEMED_LAYOUT_ID;
+        if (semed) {
+          alternativasQtd = 4;
+          altSel.value = '4';
+          altSel.disabled = true;
+          totalQuestoes = Math.max(0, semedQtdLp + semedQtdMat);
+          qtdInp.value = Math.max(1, totalQuestoes);
+          qtdInp.readOnly = true;
+          if (altWrap) altWrap.style.opacity = '0.72';
+          if (qtdWrap) qtdWrap.style.opacity = '0.72';
+        } else {
+          altSel.disabled = false;
+          qtdInp.readOnly = false;
+          if (altWrap) altWrap.style.opacity = '1';
+          if (qtdWrap) qtdWrap.style.opacity = '1';
+        }
+      };
+
       const renderGabRows = () => {
         const letters = getAlternativesForCount(alternativasQtd);
-        const validation = validateAreasIntervals(getNormalizedAreasForValidation(), totalQuestoes);
+        const normAreas = getNormalizedAreasForValidation();
+        const validation = validateAreasIntervals(normAreas, totalQuestoes);
         const filledCount = gabaritoState.filter((g) => g.anulada_banca || letters.includes(g.resposta)).length;
-        const allFilled = filledCount === totalQuestoes;
+        const allFilled = totalQuestoes > 0 && filledCount === totalQuestoes;
         countBadge.className = `badge ${allFilled ? 'badge-success' : 'badge-warning'}`;
         countBadge.textContent = `${filledCount}/${totalQuestoes} preenchidas • ${letters.join('/')}`;
+
+        if (totalQuestoes <= 0) {
+          editor.innerHTML = `<div style="font-size:12.5px;color:var(--warning-text);padding:8px;">Defina pelo menos 1 questão em Língua Portuguesa ou Matemática.</div>`;
+          return;
+        }
+
+        let lastAreaKey = '';
         editor.innerHTML = gabaritoState.map((g, idx) => {
           const isFilled = g.anulada_banca || letters.includes(g.resposta);
           const owners = validation.ownerByQ.get(g.numero) || [];
+          const qLabel = formatQuestionLabel(normAreas, g.numero);
+          const areaObj = owners.length === 1 ? owners[0] : null;
+          const areaKey = areaObj ? `${areaObj.nome}__${areaObj.inicio}` : '';
+          const sectionHeader = layoutMode === SEMED_LAYOUT_ID && areaObj && areaKey !== lastAreaKey
+            ? `<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;margin:${idx > 0 ? '8px' : '0'} 0 2px;border-radius:8px;background:var(--bg-surface);border-left:4px solid ${esc(areaObj.cor_hex)};font-size:12.5px;font-weight:800;">
+                <span style="width:8px;height:8px;border-radius:50%;background:${esc(areaObj.cor_hex)};display:inline-block;"></span>
+                <span>${esc(areaObj.nome)}</span>
+                <span style="margin-left:auto;font-size:11px;color:var(--text-secondary);font-weight:700;">${esc(formatAreaRangeLabel(areaObj))}</span>
+              </div>`
+            : '';
+          lastAreaKey = areaKey;
+
           const areaTag = owners.length === 1
             ? `<span class="badge badge-neutral" style="border-color:${esc(owners[0].cor_hex)};color:var(--text-primary);font-size:10.5px;padding:2px 7px;">
                 <span style="width:6px;height:6px;border-radius:50%;background:${esc(owners[0].cor_hex)};display:inline-block;"></span>
@@ -431,10 +545,12 @@ function openProvaModal(prova, ctx, rerender) {
             : owners.length > 1
               ? `<span class="badge badge-danger" style="font-size:10.5px;padding:2px 7px;">Conflito!</span>`
               : `<span class="badge badge-warning" style="font-size:10.5px;padding:2px 7px;">Sem matéria</span>`;
+
           return `
+            ${sectionHeader}
             <div data-gab-row="${idx}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px ${isFilled ? 'solid var(--border)' : 'dashed var(--warning)'};border-radius:8px;background:var(--bg-elevated);">
-              <strong class="tabular-nums" style="min-width:34px;">Q${String(g.numero).padStart(2, '0')}</strong>
-              ${selectedAreas.length > 1 ? areaTag : ''}
+              <strong class="tabular-nums" style="min-width:56px;">${esc(qLabel)}</strong>
+              ${layoutMode !== SEMED_LAYOUT_ID && selectedAreas.length > 1 ? areaTag : ''}
               <div style="display:flex;gap:5px;">
                 ${letters.map((l) => `
                   <button type="button" class="btn btn-sm ${!g.anulada_banca && g.resposta === l ? 'btn-primary' : ''}"
@@ -469,10 +585,79 @@ function openProvaModal(prova, ctx, rerender) {
         });
       };
 
+      const renderSemedAreasSection = () => {
+        const total = semedQtdLp + semedQtdMat;
+        const valid = total >= 1 && semedQtdLp >= 0 && semedQtdLp <= 20 && semedQtdMat >= 0 && semedQtdMat <= 20;
+        saveBtn.disabled = !valid;
+
+        areasSlot.innerHTML = `
+          <div style="padding:12px;border-radius:10px;background:var(--bg-elevated);border:1px solid ${valid ? 'var(--border-strong)' : 'var(--danger)'};">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <div>
+                <strong style="font-size:13.5px;">Cartão Padrão SEMED (20 LP + 20 MAT fixos no papel)</strong>
+                <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+                  Defina quantas questões valem nesta prova. Questões acima do limite (ex.: 16 a 20 no 2º Ano) são ignoradas automaticamente na leitura.
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-sm" id="btn-semed-preset-15">15 + 15 (30Q)</button>
+                <button type="button" class="btn btn-sm" id="btn-semed-preset-20">20 + 20 (40Q)</button>
+              </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:10px;">
+              <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #3B82F6;">
+                <div style="flex:1;">
+                  <strong style="font-size:13px;">Língua Portuguesa</strong>
+                  <div style="font-size:11px;color:var(--text-secondary);">${semedQtdLp > 0 ? `LP 01 até LP ${String(semedQtdLp).padStart(2, '0')}` : 'Não aplicada'}</div>
+                </div>
+                <input type="number" class="input tabular-nums" id="semed-qtd-lp" min="0" max="20" value="${semedQtdLp}" style="width:74px;min-height:36px;text-align:center;font-weight:700;" />
+              </div>
+
+              <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;background:var(--bg-surface);border:1px solid var(--border);border-left:4px solid #22C55E;">
+                <div style="flex:1;">
+                  <strong style="font-size:13px;">Matemática</strong>
+                  <div style="font-size:11px;color:var(--text-secondary);">${semedQtdMat > 0 ? `MAT 01 até MAT ${String(semedQtdMat).padStart(2, '0')}` : 'Não aplicada'}</div>
+                </div>
+                <input type="number" class="input tabular-nums" id="semed-qtd-mat" min="0" max="20" value="${semedQtdMat}" style="width:74px;min-height:36px;text-align:center;font-weight:700;" />
+              </div>
+            </div>
+
+            ${!valid ? `
+              <div class="alert-banner danger" style="margin-top:8px;font-size:12.5px;color:var(--danger-text);font-weight:600;">
+                Informe entre 0 e 20 questões por matéria (total mínimo: 1 questão).
+              </div>
+            ` : `
+              <div style="margin-top:8px;font-size:12px;color:var(--text-secondary);">
+                Total da prova: <strong class="tabular-nums">${total} questões</strong> (${semedQtdLp} LP + ${semedQtdMat} MAT) • Alternativas: <strong>A, B, C, D</strong>.
+              </div>
+            `}
+          </div>
+        `;
+
+        const applySemedCounts = (lp, mat) => {
+          semedQtdLp = Math.min(20, Math.max(0, Math.floor(Number(lp) || 0)));
+          semedQtdMat = Math.min(20, Math.max(0, Math.floor(Number(mat) || 0)));
+          totalQuestoes = semedQtdLp + semedQtdMat;
+          qtdInp.value = Math.max(1, totalQuestoes);
+          syncGabaritoLength(totalQuestoes, 4);
+          renderSemedAreasSection();
+          renderGabRows();
+        };
+
+        areasSlot.querySelector('#btn-semed-preset-15')?.addEventListener('click', () => applySemedCounts(15, 15));
+        areasSlot.querySelector('#btn-semed-preset-20')?.addEventListener('click', () => applySemedCounts(20, 20));
+        areasSlot.querySelector('#semed-qtd-lp')?.addEventListener('change', (e) => applySemedCounts(e.target.value, semedQtdMat));
+        areasSlot.querySelector('#semed-qtd-mat')?.addEventListener('change', (e) => applySemedCounts(semedQtdLp, e.target.value));
+      };
+
       const renderAreasSection = () => {
+        if (layoutMode === SEMED_LAYOUT_ID) {
+          renderSemedAreasSection();
+          return;
+        }
         const allMats = getCatalogMaterias();
         const availableMats = allMats.filter((m) => isAtiva(m) || selectedAreas.some((a) => isSameArea(a, m)));
-        // Inclui matérias legadas que estejam na prova mas não no catálogo
         selectedAreas.forEach((a) => {
           if (!availableMats.some((m) => isSameArea(m, a))) {
             availableMats.push({ materia_id: a.materia_id, nome: a.nome, cor_hex: a.cor_hex, ativa: true });
@@ -700,13 +885,42 @@ function openProvaModal(prova, ctx, rerender) {
         });
       };
 
+      layoutSel.addEventListener('change', () => {
+        layoutMode = layoutSel.value;
+        syncModeFieldsVisibility();
+        if (layoutMode === SEMED_LAYOUT_ID) {
+          totalQuestoes = semedQtdLp + semedQtdMat;
+          syncGabaritoLength(totalQuestoes, 4);
+        } else {
+          totalQuestoes = Math.min(Math.max(Math.floor(Number(qtdInp.value || 20)), 1), 60);
+          selectedAreas = autoDistributeAreas(selectedAreas.length > 0 ? selectedAreas : [{
+            materia_id: 'MAT_PORTUGUES',
+            nome: 'Língua Portuguesa',
+            cor_hex: '#3B82F6',
+            inicio: 1,
+            fim: totalQuestoes
+          }], totalQuestoes).map((a) => ({
+            materia_id: a.materia_id,
+            nome: a.nome,
+            cor_hex: a.cor_hex,
+            inicio: a.inicio,
+            fim: a.fim
+          }));
+          syncGabaritoLength(totalQuestoes, alternativasQtd);
+        }
+        renderAreasSection();
+        renderGabRows();
+      });
+
       altSel.addEventListener('change', () => {
+        if (layoutMode === SEMED_LAYOUT_ID) return;
         alternativasQtd = Number(altSel.value);
         syncGabaritoLength(totalQuestoes, alternativasQtd);
         renderGabRows();
       });
 
       const handleQtdSync = () => {
+        if (layoutMode === SEMED_LAYOUT_ID) return;
         const rawNum = Number(qtdInp.value);
         if (!Number.isFinite(rawNum) || rawNum < 1) return;
         const v = Math.min(Math.max(Math.floor(rawNum), 1), 60);
@@ -724,6 +938,7 @@ function openProvaModal(prova, ctx, rerender) {
 
       qtdInp.addEventListener('input', handleQtdSync);
       qtdInp.addEventListener('change', () => {
+        if (layoutMode === SEMED_LAYOUT_ID) return;
         const v = Math.min(Math.max(Math.floor(Number(qtdInp.value || 20)), 1), 60);
         qtdInp.value = v;
         totalQuestoes = v;
@@ -736,6 +951,7 @@ function openProvaModal(prova, ctx, rerender) {
         renderGabRows();
       });
 
+      syncModeFieldsVisibility();
       renderAreasSection();
       renderGabRows();
 
@@ -743,15 +959,25 @@ function openProvaModal(prova, ctx, rerender) {
       saveBtn.addEventListener('click', async () => {
         const form = root.querySelector('#prova-form');
         handleQtdSync();
+        if (layoutMode === SEMED_LAYOUT_ID) {
+          const lpInp = areasSlot.querySelector('#semed-qtd-lp');
+          const matInp = areasSlot.querySelector('#semed-qtd-mat');
+          if (lpInp) semedQtdLp = Math.min(20, Math.max(0, Math.floor(Number(lpInp.value) || 0)));
+          if (matInp) semedQtdMat = Math.min(20, Math.max(0, Math.floor(Number(matInp.value) || 0)));
+          totalQuestoes = semedQtdLp + semedQtdMat;
+          qtdInp.value = Math.max(1, totalQuestoes);
+          syncGabaritoLength(totalQuestoes, 4);
+        }
         if (!form.reportValidity()) return;
 
-        // Lê valores mais recentes dos inputs de intervalo caso o usuário não tenha tirado foco
-        areasSlot.querySelectorAll('[data-area-ini]').forEach((inp) => {
-          selectedAreas[Number(inp.dataset.areaIni)].inicio = Number(inp.value);
-        });
-        areasSlot.querySelectorAll('[data-area-fim]').forEach((inp) => {
-          selectedAreas[Number(inp.dataset.areaFim)].fim = Number(inp.value);
-        });
+        if (layoutMode !== SEMED_LAYOUT_ID) {
+          areasSlot.querySelectorAll('[data-area-ini]').forEach((inp) => {
+            selectedAreas[Number(inp.dataset.areaIni)].inicio = Number(inp.value);
+          });
+          areasSlot.querySelectorAll('[data-area-fim]').forEach((inp) => {
+            selectedAreas[Number(inp.dataset.areaFim)].fim = Number(inp.value);
+          });
+        }
 
         const finalAreas = getNormalizedAreasForValidation();
         const check = validateAreasIntervals(finalAreas, totalQuestoes);
@@ -765,7 +991,7 @@ function openProvaModal(prova, ctx, rerender) {
         const validLetters = getAlternativesForCount(alternativasQtd);
         const missingQuestions = gabaritoState.filter((g) => !g.anulada_banca && !validLetters.includes(g.resposta));
         if (selectedStatus !== 'RASCUNHO' && missingQuestions.length > 0) {
-          const sample = missingQuestions.slice(0, 6).map((g) => `Q${String(g.numero).padStart(2, '0')}`).join(', ');
+          const sample = missingQuestions.slice(0, 6).map((g) => formatQuestionLabel(finalAreas, g.numero)).join(', ');
           showToast(
             `Preencha todas as questões do gabarito para salvar como "${PROVA_STATUS_LABELS[selectedStatus] || selectedStatus}" (faltam ${missingQuestions.length}: ${sample}${missingQuestions.length > 6 ? '...' : ''}).`,
             'warning',
@@ -790,6 +1016,7 @@ function openProvaModal(prova, ctx, rerender) {
             nota_maxima: Number(form.nota_maxima.value),
             alternativas_qtd: alternativasQtd,
             total_questoes: totalQuestoes,
+            layout_cartao_id: layoutMode === SEMED_LAYOUT_ID ? SEMED_LAYOUT_ID : '',
             status: form.status.value,
             gabarito: gabaritoState
           });

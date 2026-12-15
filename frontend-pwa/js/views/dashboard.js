@@ -13,7 +13,7 @@ import { PERFIS, SERIES_LIST, getSerieLabel } from '../config.js';
 import { icon, renderKpiSparkline } from '../icons.js';
 import {
   badgeForColeta, badgeForOficial, calcularMetricasPorArea, esc, exportToCsv,
-  formatNumber, getAreaForQuestion, getProvaAreas, normalizeName, safeJsonParse, showToast
+  formatAreaRangeLabel, formatNumber, getAreaForQuestion, getProvaAreas, normalizeName, safeJsonParse, showToast
 } from '../utils.js';
 
 export function compareResultScoreDesc(a, b) {
@@ -450,7 +450,7 @@ export async function renderDashboardView(container, ctx) {
         filters.materia_key = '';
       }
       sel.innerHTML = `<option value="">Geral (Todas as matérias)</option>` +
-        areas.map((a, idx) => `<option value="${idx}" ${String(idx) === String(filters.materia_key) ? 'selected' : ''}>${esc(a.nome)} (Q${a.inicio}–Q${a.fim})</option>`).join('');
+        areas.map((a, idx) => `<option value="${idx}" ${String(idx) === String(filters.materia_key) ? 'selected' : ''}>${esc(a.nome)} (${esc(formatAreaRangeLabel(a))})</option>`).join('');
     } else {
       wrap.style.display = 'none';
       filters.materia_key = '';
