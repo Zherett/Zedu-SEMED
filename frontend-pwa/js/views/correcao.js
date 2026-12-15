@@ -228,7 +228,9 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           <div>
             <strong style="color:var(--warning-text);">Prova com lançamento bloqueado para escolas (${esc(PROVA_STATUS_LABELS[prova.status] || prova.status)})</strong>
             <p style="margin:4px 0 0;font-size:13px;">
-              O lançamento e a visualização do gabarito pelas escolas só são liberados quando o administrador altera o status da prova para <strong>Em Correção</strong>.
+              ${prova.status === 'ENCERRADA'
+                ? 'Esta prova já foi encerrada para lançamentos. O desempenho geral está disponível para consulta.'
+                : 'O lançamento pelas escolas só é liberado quando o administrador altera o status da prova para <strong>Em Correção</strong>.'}
             </p>
           </div>
         </div>
@@ -317,8 +319,8 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
                         : r.situacao_prova === 'TRANSFERIDO'
                           ? 'Marcado como <strong>TRANSFERIDO</strong> nesta prova (não bloqueia fechamento nem entra na média).'
                           : isMaskedScore
-                            ? `<span class="inline-icon-text">${icon('lock', { size: 13 })} <strong>Nota sigilosa</strong> (gabarito oculto) • ${esc(r.origem_correcao)}</span>`
-                            : `Nota: <strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%) • ${esc(r.origem_correcao)}`}
+                            ? `<span class="inline-icon-text">${icon('lock', { size: 13 })} <strong>Desempenho liberado ao encerrar a prova</strong> • ${esc(r.origem_correcao)}</span>`
+                            : `Nota: <strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%)${r.acertos !== '' && r.acertos !== undefined ? ` • Acertos: <strong>${esc(r.acertos)}</strong> | Erros: <strong>${esc(r.erros)}</strong>` : ''} • ${esc(r.origem_correcao)}`}
                     </div>
                     ${r.status_validacao === 'REJEITADO' && r.observacao_semed ? `
                       <div style="margin-top:5px;font-size:12px;color:var(--danger-text);font-weight:700;">
@@ -612,7 +614,8 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
     const letters = getAlternativesForCount(prova.alternativas_qtd);
     const areas = getProvaAreas(prova);
     const metrics = calcularMetricasLocal(prova, 'PRESENTE', state.currentRespostas);
-    const areaMetrics = areas.length > 1 ? calcularMetricasPorArea(prova, metrics.detalhes) : [];
+    const showGabDetails = !isEscola && metrics.gabaritoDisponivel;
+    const areaMetrics = showGabDetails && areas.length > 1 ? calcularMetricasPorArea(prova, metrics.detalhes) : [];
 
     container.innerHTML = `
       <div class="card" style="margin-bottom:14px;">
@@ -629,28 +632,43 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
           </span>
         </div>
 
-        <div class="grid grid-4" style="margin-bottom:14px;">
-          <div class="kpi-card">
-            <span class="kpi-label">Nota</span>
-            <span class="kpi-value" style="color:var(--accent);">${metrics.gabaritoDisponivel ? formatNumber(metrics.nota) : 'Sigiloso'}</span>
-            <span class="kpi-foot">Máxima: ${esc(prova.nota_maxima)}</span>
+        ${showGabDetails ? `
+          <div class="grid grid-4" style="margin-bottom:14px;">
+            <div class="kpi-card">
+              <span class="kpi-label">Nota</span>
+              <span class="kpi-value" style="color:var(--accent);">${formatNumber(metrics.nota)}</span>
+              <span class="kpi-foot">Máxima: ${esc(prova.nota_maxima)}</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Aproveitamento</span>
+              <span class="kpi-value" style="color:var(--success);">${formatNumber(metrics.aproveitamento_pct, 1)}%</span>
+              <span class="kpi-foot">Validado e recalculado no servidor</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Acertos / Erros</span>
+              <span class="kpi-value">${metrics.acertos} / ${metrics.erros}</span>
+              <span class="kpi-foot">Total: ${prova.total_questoes} questões</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Branco / Anuladas</span>
+              <span class="kpi-value">${metrics.em_branco} / ${metrics.anuladas}</span>
+              <span class="kpi-foot">Anulada = 2+ marcações do aluno</span>
+            </div>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Aproveitamento</span>
-            <span class="kpi-value" style="color:var(--success);">${metrics.gabaritoDisponivel ? `${formatNumber(metrics.aproveitamento_pct, 1)}%` : '-'}</span>
-            <span class="kpi-foot">${metrics.gabaritoDisponivel ? 'Validado e recalculado no servidor' : 'Gabarito sigiloso'}</span>
+        ` : `
+          <div class="grid grid-2" style="margin-bottom:14px;">
+            <div class="kpi-card">
+              <span class="kpi-label">Desempenho</span>
+              <span class="kpi-value" style="font-size:17px;color:var(--text-secondary);">${icon('lock', { size: 15 })} Disponível ao encerrar</span>
+              <span class="kpi-foot">Nota e totais são liberados após o encerramento da prova pela SEMED</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Branco / Anuladas</span>
+              <span class="kpi-value">${metrics.em_branco} / ${metrics.anuladas}</span>
+              <span class="kpi-foot">Total: ${prova.total_questoes} questões • Anulada = 2+ marcações</span>
+            </div>
           </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Acertos / Erros</span>
-            <span class="kpi-value">${metrics.gabaritoDisponivel ? `${metrics.acertos} / ${metrics.erros}` : '-'}</span>
-            <span class="kpi-foot">Total: ${prova.total_questoes} questões</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-label">Branco / Anuladas</span>
-            <span class="kpi-value">${metrics.em_branco} / ${metrics.anuladas}</span>
-            <span class="kpi-foot">Anulada = 2+ marcações do aluno</span>
-          </div>
-        </div>
+        `}
 
         ${areaMetrics.length > 1 ? `
           <div style="margin-bottom:14px;">
@@ -686,20 +704,20 @@ export async function renderCorrecaoView(container, ctx, preset = {}) {
         </div>
         <div class="review-grid">
           ${state.currentRespostas.map((r, idx) => {
-            const det = metrics.detalhes[idx];
+            const det = showGabDetails ? metrics.detalhes[idx] : null;
             const qArea = areas.length > 1 ? getAreaForQuestion(areas, r.numero) : null;
             const cls = r.lowConfidence
               ? 'warn'
-              : (r.marcada === 'BRANCO' ? 'blank' : (r.marcada === 'ANULADA' ? 'err' : (det?.acertou === true ? 'ok' : (det?.acertou === false ? 'err' : ''))));
+              : (r.marcada === 'BRANCO' ? 'blank' : (r.marcada === 'ANULADA' ? 'err' : (showGabDetails && det?.acertou === true ? 'ok' : (showGabDetails && det?.acertou === false ? 'err' : ''))));
             return `
               <button type="button" class="review-chip ${cls}" data-rev-idx="${idx}" ${qArea ? `style="border-top:3px solid ${esc(qArea.cor_hex)};"` : ''}>
                 <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
                   <strong class="tabular-nums">Q${String(r.numero).padStart(2, '0')}</strong>
-                  <span class="inline-icon-text" style="font-size:11px;">${r.lowConfidence ? `${icon('alert-triangle', { size: 12 })} Revisar` : (det?.acertou === true ? icon('check', { size: 13 }) : (det?.acertou === false ? icon('x', { size: 13 }) : ''))}</span>
+                  <span class="inline-icon-text" style="font-size:11px;">${r.lowConfidence ? `${icon('alert-triangle', { size: 12 })} Revisar` : (showGabDetails && det?.acertou === true ? icon('check', { size: 13 }) : (showGabDetails && det?.acertou === false ? icon('x', { size: 13 }) : ''))}</span>
                 </div>
                 ${qArea ? `<div style="font-size:10px;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${esc(qArea.nome)}</div>` : ''}
                 <div style="font-size:15px;font-weight:800;">${esc(r.marcada)}</div>
-                ${metrics.gabaritoDisponivel ? `<div style="font-size:11px;color:var(--text-secondary);">Gab: ${esc(det?.correta)}</div>` : ''}
+                ${showGabDetails ? `<div style="font-size:11px;color:var(--text-secondary);">Gab: ${esc(det?.correta)}</div>` : ''}
               </button>
             `;
           }).join('')}

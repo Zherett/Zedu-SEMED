@@ -321,6 +321,7 @@ export async function renderValidacaoView(container, ctx, preset = {}) {
 
       container.querySelectorAll('[data-inspect-res]').forEach((b) => {
         b.addEventListener('click', () => {
+          if (!isApprover) return;
           const rec = activeGroup.itens.find((x) => x.registro_id === b.dataset.inspectRes);
           if (!rec) return;
           const aluno = alunosMap.get(String(rec.aluno_id));
@@ -505,14 +506,15 @@ function renderGroupDetail(group, { escolasMap, turmasMap, provasMap, alunosMap,
                   ${r.situacao_prova !== 'PRESENTE'
                     ? '-'
                     : isMasked
-                      ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Sigiloso</span>`
-                      : `<strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%)`}
+                      ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Aguardando encerramento</span>`
+                      : `<strong>${formatNumber(r.nota)}</strong> (${formatNumber(r.aproveitamento_pct, 1)}%)${r.acertos !== '' && r.acertos !== undefined ? `<div style="font-size:11.5px;color:var(--text-secondary);">Acertos: ${esc(r.acertos)} • Erros: ${esc(r.erros)}</div>` : ''}`}
                 </td>
                 <td>${confBadge}</td>
                 <td>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button class="btn btn-sm" data-inspect-res="${esc(r.registro_id)}" title="Ver marcações questão a questão">${icon('eye', { size: 14 })} Respostas</button>
+                    ${isApprover ? `<button class="btn btn-sm" data-inspect-res="${esc(r.registro_id)}" title="Ver marcações questão a questão">${icon('eye', { size: 14 })} Respostas</button>` : ''}
                     ${!isApprover && r.status_validacao === 'REJEITADO' ? `<button class="btn btn-sm btn-primary" data-fix-escola="${esc(r.registro_id)}">Re-corrigir</button>` : ''}
+                    ${!isApprover && r.status_validacao !== 'REJEITADO' ? `<span style="font-size:12px;color:var(--text-secondary);">-</span>` : ''}
                   </div>
                 </td>
               </tr>

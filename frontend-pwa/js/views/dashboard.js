@@ -88,7 +88,8 @@ export async function renderDashboardView(container, ctx) {
 
     const selectedProvaObj = filters.prova_id ? provasMap.get(String(filters.prova_id)) : null;
     const selectedProvaAreas = selectedProvaObj ? getProvaAreas(selectedProvaObj) : [];
-    const isMultiArea = selectedProvaAreas.length > 1;
+    // Para perfil ESCOLA, exibimos apenas o resultado geral da prova (sem recorte por matéria)
+    const isMultiArea = !isEscola && selectedProvaAreas.length > 1;
     const activeAreaIdx = isMultiArea && filters.materia_key !== '' ? Number(filters.materia_key) : -1;
     const activeArea = activeAreaIdx >= 0 ? (selectedProvaAreas[activeAreaIdx] || null) : null;
 
@@ -197,7 +198,7 @@ export async function renderDashboardView(container, ctx) {
       .sort((a, b) => b.value - a.value);
 
     let questionStats = [];
-    if (filters.prova_id && presentes.length > 0) {
+    if (!isEscola && filters.prova_id && presentes.length > 0) {
       const prv = provasMap.get(String(filters.prova_id));
       const totalQ = Number(prv?.total_questoes || 0);
       const qAgg = Array.from({ length: totalQ }, (_, i) => {
@@ -252,7 +253,16 @@ export async function renderDashboardView(container, ctx) {
     const ratioProf = pctAdequado / 100;
     const ratioTurmas = filteredStatus.length > 0 ? (turmasHomologadas / filteredStatus.length) : 0;
 
+    const hasMaskedEscolaResults = isEscola && presentesTodos.length > 0 && presentes.length < presentesTodos.length;
+
     bodySlot.innerHTML = `
+      ${hasMaskedEscolaResults ? `
+        <div class="alert-banner warning" style="margin-bottom:14px;">
+          <span style="color:var(--warning-text);margin-top:1px;">${icon('lock', { size: 16 })}</span>
+          <span>As notas e o quantitativo de acertos/erros de provas ainda não encerradas ficam ocultos para a escola até a SEMED alterar o status da prova para <strong>Encerrada</strong>.</span>
+        </div>
+      ` : ''}
+
       ${activeArea ? `
         <div class="alert-banner info" style="border-color:${esc(activeArea.cor_hex)};margin-bottom:14px;">
           <span style="color:${esc(activeArea.cor_hex)};margin-top:1px;">${icon('target', { size: 16 })}</span>
@@ -340,15 +350,17 @@ export async function renderDashboardView(container, ctx) {
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:16px;">
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">Diagnóstico Pedagógico por Questão e Distratores ${activeAreaBadge}</h3>
-            <p class="card-subtitle">Percentual de acerto e contagem de marcações por alternativa para orientar intervenções pedagógicas.</p>
+      ${!isEscola ? `
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">Diagnóstico Pedagógico por Questão e Distratores ${activeAreaBadge}</h3>
+              <p class="card-subtitle">Percentual de acerto e contagem de marcações por alternativa para orientar intervenções pedagógicas.</p>
+            </div>
           </div>
+          ${renderQuestionDiagnostics(questionStats)}
         </div>
-        ${renderQuestionDiagnostics(questionStats)}
-      </div>
+      ` : ''}
 
       <div class="card" style="margin-bottom:16px;">
         <div class="card-header">
@@ -401,8 +413,8 @@ export async function renderDashboardView(container, ctx) {
                       <div style="font-size:12px;color:var(--text-secondary);">${esc(turmasMap.get(String(r.turma_id))?.nome_turma || r.turma_id)}</div>
                     </td>
                     <td><span class="badge ${r.situacao_prova === 'PRESENTE' ? 'badge-success' : 'badge-neutral'}"><span class="badge-dot"></span>${esc(r.situacao_prova)}</span></td>
-                    <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Sigiloso</span>` : `${r.acertos} (${r.erros}E / ${r.em_branco}B / ${r.anuladas}A)`)}</td>
-                    <td class="tabular-nums"><strong>${isMasked ? 'Sigiloso' : formatNumber(r.nota)}</strong></td>
+                    <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? `<span class="badge badge-warning">${icon('lock', { size: 12 })} Aguardando encerramento</span>` : `${r.acertos} (${r.erros}E / ${r.em_branco}B / ${r.anuladas}A)`)}</td>
+                    <td class="tabular-nums"><strong>${isMasked ? '-' : formatNumber(r.nota)}</strong></td>
                     <td class="tabular-nums">${r.situacao_prova !== 'PRESENTE' ? '-' : (isMasked ? '-' : `${formatNumber(r.aproveitamento_pct, 1)}%`)}</td>
                   </tr>
                 `;
@@ -424,6 +436,12 @@ export async function renderDashboardView(container, ctx) {
     const wrap = container.querySelector('#dash-materia-wrap');
     const sel = container.querySelector('#dash-materia');
     if (!wrap || !sel) return;
+    if (isEscola) {
+      wrap.style.display = 'none';
+      filters.materia_key = '';
+      sel.innerHTML = `<option value="">Geral</option>`;
+      return;
+    }
     const prv = filters.prova_id ? provas.find((p) => String(p.prova_id) === String(filters.prova_id)) : null;
     const areas = prv ? getProvaAreas(prv) : [];
     if (areas.length > 1) {
@@ -597,7 +615,7 @@ export async function renderDashboardView(container, ctx) {
       const { escolasMap, turmasMap, provasMap, alunosMap } = slot._maps;
       const prvObj = slot._selectedProvaObj || null;
       const areas = slot._selectedProvaAreas || [];
-      const includeAreaCols = Boolean(prvObj && areas.length > 1);
+      const includeAreaCols = !isEscola && Boolean(prvObj && areas.length > 1);
 
       const baseHeaders = ['prova', 'escola', 'zona', 'turma', 'aluno', 'situacao_prova', 'origem_correcao', 'acertos', 'erros', 'em_branco', 'anuladas', 'nota', 'aproveitamento_pct'];
       const areaHeaders = includeAreaCols

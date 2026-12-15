@@ -309,21 +309,26 @@ function openProvaModal(prova, ctx, rerender) {
     while (gabaritoState.length < newLen) {
       const qNum = gabaritoState.length + 1;
       const old = existingGab[qNum - 1];
-      const resp = old && validLetters.includes(String(old.resposta).toUpperCase()) ? String(old.resposta).toUpperCase() : 'A';
+      const oldAnulada = Boolean(old?.anulada_banca);
+      const rawOld = old ? String(old.resposta || '').trim().toUpperCase() : '';
+      const resp = !oldAnulada && validLetters.includes(rawOld) ? rawOld : '';
       gabaritoState.push({
         numero: qNum,
         resposta: resp,
-        anulada_banca: Boolean(old?.anulada_banca),
+        anulada_banca: oldAnulada,
         peso: Number(old?.peso || 1)
       });
     }
     gabaritoState.length = newLen;
-    // Se reduziu de 5 para 4 alternativas, ajusta qualquer 'E' para 'A'
+    // Se reduziu de 5 para 4 alternativas, desmarca qualquer 'E' em vez de assumir 'A'
     gabaritoState.forEach((g) => {
-      if (!g.anulada_banca && !validLetters.includes(g.resposta)) g.resposta = 'A';
+      if (!g.anulada_banca && g.resposta && !validLetters.includes(g.resposta)) {
+        g.resposta = '';
+      }
     });
   };
   syncGabaritoLength(totalQuestoes, alternativasQtd);
+  const initialStatus = prova?.status || APP_CONFIG.PROVA_DEFAULTS.STATUS || 'RASCUNHO';
 
   openModal({
     title: isEdit ? `Editar Prova — ${prova.titulo}` : 'Nova Prova e Gabarito',
@@ -365,11 +370,11 @@ function openProvaModal(prova, ctx, rerender) {
           </div>
           <div class="field">
             <label>Status da Prova</label>
-            <select class="select" name="status">
-              <option value="EM_CORRECAO" ${(prova?.status || 'EM_CORRECAO') === 'EM_CORRECAO' ? 'selected' : ''}>Em Correção (libera gabarito e lançamento)</option>
-              <option value="EM_APLICACAO" ${prova?.status === 'EM_APLICACAO' ? 'selected' : ''}>Em Aplicação (oculta gabarito das escolas)</option>
-              <option value="RASCUNHO" ${prova?.status === 'RASCUNHO' ? 'selected' : ''}>Rascunho (visível apenas ADM)</option>
-              <option value="ENCERRADA" ${prova?.status === 'ENCERRADA' ? 'selected' : ''}>Encerrada</option>
+            <select class="select" name="status" id="prova-status-select">
+              <option value="RASCUNHO" ${initialStatus === 'RASCUNHO' ? 'selected' : ''}>Rascunho (visível apenas ADM; permite gabarito incompleto)</option>
+              <option value="EM_APLICACAO" ${initialStatus === 'EM_APLICACAO' ? 'selected' : ''}>Em Aplicação (escolas sem lançamento e sem desempenho)</option>
+              <option value="EM_CORRECAO" ${initialStatus === 'EM_CORRECAO' ? 'selected' : ''}>Em Correção (libera lançamento; desempenho oculto às escolas)</option>
+              <option value="ENCERRADA" ${initialStatus === 'ENCERRADA' ? 'selected' : ''}>Encerrada (fecha lançamentos e libera desempenho geral às escolas)</option>
             </select>
           </div>
         </div>
@@ -411,8 +416,12 @@ function openProvaModal(prova, ctx, rerender) {
       const renderGabRows = () => {
         const letters = getAlternativesForCount(alternativasQtd);
         const validation = validateAreasIntervals(getNormalizedAreasForValidation(), totalQuestoes);
-        countBadge.textContent = `${totalQuestoes} questões • ${letters.join('/')}`;
+        const filledCount = gabaritoState.filter((g) => g.anulada_banca || letters.includes(g.resposta)).length;
+        const allFilled = filledCount === totalQuestoes;
+        countBadge.className = `badge ${allFilled ? 'badge-success' : 'badge-warning'}`;
+        countBadge.textContent = `${filledCount}/${totalQuestoes} preenchidas • ${letters.join('/')}`;
         editor.innerHTML = gabaritoState.map((g, idx) => {
+          const isFilled = g.anulada_banca || letters.includes(g.resposta);
           const owners = validation.ownerByQ.get(g.numero) || [];
           const areaTag = owners.length === 1
             ? `<span class="badge badge-neutral" style="border-color:${esc(owners[0].cor_hex)};color:var(--text-primary);font-size:10.5px;padding:2px 7px;">
@@ -423,7 +432,7 @@ function openProvaModal(prova, ctx, rerender) {
               ? `<span class="badge badge-danger" style="font-size:10.5px;padding:2px 7px;">Conflito!</span>`
               : `<span class="badge badge-warning" style="font-size:10.5px;padding:2px 7px;">Sem matéria</span>`;
           return `
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated);">
+            <div data-gab-row="${idx}" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border:1px ${isFilled ? 'solid var(--border)' : 'dashed var(--warning)'};border-radius:8px;background:var(--bg-elevated);">
               <strong class="tabular-nums" style="min-width:34px;">Q${String(g.numero).padStart(2, '0')}</strong>
               ${selectedAreas.length > 1 ? areaTag : ''}
               <div style="display:flex;gap:5px;">
@@ -432,6 +441,7 @@ function openProvaModal(prova, ctx, rerender) {
                     style="min-width:34px;min-height:32px;padding:0;" data-q="${idx}" data-letter="${l}">${l}</button>
                 `).join('')}
               </div>
+              ${!isFilled ? `<span style="font-size:11px;color:var(--warning-text);font-weight:600;">Pendente</span>` : ''}
               <label style="margin-left:auto;font-size:12px;display:flex;align-items:center;gap:5px;cursor:pointer;">
                 <input type="checkbox" data-anul="${idx}" ${g.anulada_banca ? 'checked' : ''} /> Anul. Banca
               </label>
@@ -451,6 +461,9 @@ function openProvaModal(prova, ctx, rerender) {
           cb.addEventListener('change', () => {
             const idx = Number(cb.dataset.anul);
             gabaritoState[idx].anulada_banca = cb.checked;
+            if (!cb.checked && !letters.includes(gabaritoState[idx].resposta)) {
+              gabaritoState[idx].resposta = '';
+            }
             renderGabRows();
           });
         });
@@ -745,6 +758,21 @@ function openProvaModal(prova, ctx, rerender) {
         if (!check.valid) {
           renderAreasSection();
           showToast(check.errors[0], 'danger', 5000);
+          return;
+        }
+
+        const selectedStatus = form.status.value;
+        const validLetters = getAlternativesForCount(alternativasQtd);
+        const missingQuestions = gabaritoState.filter((g) => !g.anulada_banca && !validLetters.includes(g.resposta));
+        if (selectedStatus !== 'RASCUNHO' && missingQuestions.length > 0) {
+          const sample = missingQuestions.slice(0, 6).map((g) => `Q${String(g.numero).padStart(2, '0')}`).join(', ');
+          showToast(
+            `Preencha todas as questões do gabarito para salvar como "${PROVA_STATUS_LABELS[selectedStatus] || selectedStatus}" (faltam ${missingQuestions.length}: ${sample}${missingQuestions.length > 6 ? '...' : ''}).`,
+            'warning',
+            5500
+          );
+          const firstIdx = missingQuestions[0].numero - 1;
+          editor.querySelector(`[data-gab-row="${firstIdx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
           return;
         }
 

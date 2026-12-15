@@ -5,7 +5,7 @@
 
 export const APP_CONFIG = {
   APP_NAME: 'Zensus',
-  APP_VERSION: '2.5.2',
+  APP_VERSION: '2.5.3',
 
   // Cole aqui a URL /exec do seu Google Apps Script publicado como Web App.
   // Também pode ser configurada na tela de Login (ícone de engrenagem) e salva no navegador.
@@ -15,7 +15,8 @@ export const APP_CONFIG = {
   PROVA_DEFAULTS: {
     ALTERNATIVAS_QTD: 4, // Padrão: 4 alternativas (A-D), com opção de 5 (A-E)
     TOTAL_QUESTOES: 20,  // Padrão: 20 questões (digitável de 1 a 60)
-    NOTA_MAXIMA: 10
+    NOTA_MAXIMA: 10,
+    STATUS: 'RASCUNHO'   // Padrão: Rascunho
   }
 };
 
