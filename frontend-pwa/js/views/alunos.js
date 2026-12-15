@@ -6,12 +6,16 @@
 import { apiCall } from '../api.js';
 import { PERFIS, getSerieLabel } from '../config.js';
 import { icon } from '../icons.js';
-import { calculateNameSimilarity, esc, normalizeName, openModal, showToast } from '../utils.js';
+import {
+  calculateNameSimilarity, esc, getFirstWord, normalizeName,
+  openConfirmDeleteModal, openModal, showToast
+} from '../utils.js';
 
 export async function renderAlunosView(container, ctx) {
   const { user, catalog } = ctx;
+  const isAdm = user.perfil === PERFIS.ADM;
   const isEscola = user.perfil === PERFIS.ESCOLA;
-  const canEdit = user.perfil === PERFIS.ADM || user.perfil === PERFIS.ESCOLA;
+  const canEdit = isAdm || isEscola;
 
   const escolas = catalog.escolas || [];
   let selectedEscola = isEscola ? user.escola_id : (escolas[0]?.escola_id || '');
@@ -97,7 +101,7 @@ export async function renderAlunosView(container, ctx) {
           openAlunoModal(a, selectedTurma, alunos, async () => {
             ctx.refreshBootstrap().catch(() => {});
             await reloadFull();
-          });
+          }, isAdm);
         }
       });
     });
@@ -199,7 +203,7 @@ export async function renderAlunosView(container, ctx) {
   await reloadFull();
 }
 
-function openAlunoModal(aluno, turmaId, existingAlunos, rerender) {
+function openAlunoModal(aluno, turmaId, existingAlunos, rerender, canDelete = false) {
   openModal({
     title: aluno ? 'Editar Aluno' : 'Cadastrar Aluno na Turma',
     bodyHtml: `
@@ -225,8 +229,28 @@ function openAlunoModal(aluno, turmaId, existingAlunos, rerender) {
         </label>
       </form>
     `,
-    footerHtml: `<button class="btn" id="cancel-alu">Cancelar</button><button class="btn btn-primary" id="save-alu">Salvar Aluno</button>`,
+    footerHtml: `
+      ${aluno && canDelete ? `<button type="button" class="btn btn-danger" id="del-alu" style="margin-right:auto;">Excluir Aluno</button>` : ''}
+      <button class="btn" id="cancel-alu">Cancelar</button>
+      <button class="btn btn-primary" id="save-alu">Salvar Aluno</button>
+    `,
     onMount: (root, close) => {
+      root.querySelector('#del-alu')?.addEventListener('click', () => {
+        const firstWord = getFirstWord(aluno.nome_completo);
+        openConfirmDeleteModal({
+          entityLabel: 'Aluno',
+          itemName: aluno.nome_completo,
+          itemId: aluno.aluno_id,
+          expectedText: firstWord,
+          expectedPrompt: 'Escreva o primeiro nome do aluno',
+          warningNote: 'Eventuais resultados deste aluno também serão removidos e salvos no backup da Lixeira por 7 dias.',
+          onConfirm: async () => {
+            await apiCall('excluirAluno', { aluno_id: aluno.aluno_id });
+            showToast(`Aluno "${aluno.nome_completo}" excluído (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            await rerender();
+          }
+        });
+      });
       const inp = root.querySelector('#alu-nome-inp');
       const prev = root.querySelector('#alu-norm-preview');
       const alertBox = root.querySelector('#alu-homonimo-alert');

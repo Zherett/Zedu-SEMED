@@ -17,8 +17,8 @@ import { SEMED_LAYOUT_ID, isSemedLayout } from '../omr/templates.js';
 import { icon } from '../icons.js';
 import {
   MATERIA_CORES_PADRAO, autoDistributeAreas, esc, formatAreaRangeLabel,
-  formatDateTime, formatQuestionLabel, getProvaAreas, normalizeName, openModal,
-  safeJsonParse, showToast, validateAreasIntervals
+  formatDateTime, formatQuestionLabel, getFirstWord, getProvaAreas, normalizeName,
+  openConfirmDeleteModal, openModal, safeJsonParse, showToast, validateAreasIntervals
 } from '../utils.js';
 
 export async function renderCadastrosView(container, ctx, initialTab = 'provas') {
@@ -32,7 +32,8 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
         { id: 'materias', icon: 'book', label: 'Matérias' },
         { id: 'escolas', icon: 'school', label: 'Escolas' },
         { id: 'turmas', icon: 'layers', label: 'Turmas' },
-        { id: 'usuarios', icon: 'users', label: 'Usuários' }
+        { id: 'usuarios', icon: 'users', label: 'Usuários' },
+        { id: 'lixeira', icon: 'refresh', label: 'Lixeira (7 dias)' }
       ]
     : [
         { id: 'usuarios', icon: 'users', label: 'Acessos Escolares' },
@@ -66,6 +67,7 @@ export async function renderCadastrosView(container, ctx, initialTab = 'provas')
     else if (activeTab === 'escolas') renderEscolasTab(body, ctx, isAdm, render);
     else if (activeTab === 'turmas') renderTurmasTab(body, ctx, isAdm, render);
     else if (activeTab === 'usuarios') await renderUsuariosTab(body, ctx, isAdm || isSemed, usuariosCache, (u) => { usuariosCache = u; }, render);
+    else if (activeTab === 'lixeira' && isAdm) await renderLixeiraTab(body, ctx, render);
   }
 
   await render();
@@ -223,8 +225,27 @@ function openMateriaModal(materia, ctx, rerender) {
         </div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="cancel-mat">Cancelar</button><button class="btn btn-primary" id="save-mat">Salvar Matéria</button>`,
+    footerHtml: `
+      ${materia && ctx.user.perfil === PERFIS.ADM ? `<button type="button" class="btn btn-danger" id="del-mat" style="margin-right:auto;">Excluir</button>` : ''}
+      <button class="btn" id="cancel-mat">Cancelar</button>
+      <button class="btn btn-primary" id="save-mat">Salvar Matéria</button>
+    `,
     onMount: (root, close) => {
+      root.querySelector('#del-mat')?.addEventListener('click', () => {
+        openConfirmDeleteModal({
+          entityLabel: 'Matéria',
+          itemName: materia.nome,
+          itemId: materia.materia_id,
+          expectedText: materia.nome,
+          expectedPrompt: 'Escreva o nome da matéria',
+          onConfirm: async () => {
+            await apiCall('excluirMateria', { materia_id: materia.materia_id });
+            await ctx.refreshBootstrap();
+            showToast(`Matéria "${materia.nome}" excluída (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            rerender();
+          }
+        });
+      });
       const customInp = root.querySelector('#mat-cor-custom');
       const syncSwatches = () => {
         root.querySelectorAll('[data-cor]').forEach((b) => {
@@ -460,10 +481,27 @@ function openProvaModal(prova, ctx, rerender) {
       </form>
     `,
     footerHtml: `
+      ${isEdit && ctx.user.perfil === PERFIS.ADM ? `<button type="button" class="btn btn-danger" id="btn-del-prova" style="margin-right:auto;">Excluir Prova</button>` : ''}
       <button class="btn" id="btn-cancel-prova">Cancelar</button>
       <button class="btn btn-primary" id="btn-save-prova">Salvar Prova</button>
     `,
     onMount: (root, close) => {
+      root.querySelector('#btn-del-prova')?.addEventListener('click', () => {
+        openConfirmDeleteModal({
+          entityLabel: 'Prova',
+          itemName: prova.titulo,
+          itemId: prova.prova_id,
+          expectedText: prova.titulo,
+          expectedPrompt: 'Escreva o nome da prova',
+          warningNote: 'Somente esta prova aberta (ID acima) será excluída, junto com eventuais resultados vinculados a ela.',
+          onConfirm: async () => {
+            await apiCall('excluirProva', { prova_id: prova.prova_id });
+            await ctx.refreshBootstrap();
+            showToast(`Prova "${prova.titulo}" excluída (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            rerender();
+          }
+        });
+      });
       const areasSlot = root.querySelector('#prova-areas-section');
       const editor = root.querySelector('#prova-gab-editor');
       const layoutSel = root.querySelector('#prova-layout-select');
@@ -1199,8 +1237,29 @@ function openEscolaModal(escola, ctx, rerender) {
         </div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="cancel-esc">Cancelar</button><button class="btn btn-primary" id="save-esc">Salvar</button>`,
+    footerHtml: `
+      ${escola && ctx.user.perfil === PERFIS.ADM ? `<button type="button" class="btn btn-danger" id="del-esc" style="margin-right:auto;">Excluir Escola</button>` : ''}
+      <button class="btn" id="cancel-esc">Cancelar</button>
+      <button class="btn btn-primary" id="save-esc">Salvar</button>
+    `,
     onMount: (root, close) => {
+      root.querySelector('#del-esc')?.addEventListener('click', () => {
+        const firstWord = getFirstWord(escola.nome_escola);
+        openConfirmDeleteModal({
+          entityLabel: 'Escola',
+          itemName: escola.nome_escola,
+          itemId: escola.escola_id,
+          expectedText: firstWord,
+          expectedPrompt: 'Escreva o primeiro nome da escola',
+          warningNote: 'Ao excluir esta escola, suas turmas, alunos, usuários escolares e resultados vinculados também serão removidos (com backup completo por 7 dias na Lixeira).',
+          onConfirm: async () => {
+            await apiCall('excluirEscola', { escola_id: escola.escola_id });
+            await ctx.refreshBootstrap();
+            showToast(`Escola "${escola.nome_escola}" excluída (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            rerender();
+          }
+        });
+      });
       root.querySelectorAll('[data-check-tile] input[type="checkbox"]').forEach((cb) => {
         cb.addEventListener('change', () => {
           cb.closest('[data-check-tile]')?.classList.toggle('checked', cb.checked);
@@ -1673,8 +1732,28 @@ function openTurmaModal(turma, ctx, rerender, showModeSwitch = false) {
         </div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="cancel-trm">Cancelar</button><button class="btn btn-primary" id="save-trm">Salvar</button>`,
+    footerHtml: `
+      ${turma && ctx.user.perfil === PERFIS.ADM ? `<button type="button" class="btn btn-danger" id="del-trm" style="margin-right:auto;">Excluir Turma</button>` : ''}
+      <button class="btn" id="cancel-trm">Cancelar</button>
+      <button class="btn btn-primary" id="save-trm">Salvar</button>
+    `,
     onMount: (root, close) => {
+      root.querySelector('#del-trm')?.addEventListener('click', () => {
+        openConfirmDeleteModal({
+          entityLabel: 'Turma',
+          itemName: turma.nome_turma,
+          itemId: turma.turma_id,
+          expectedText: turma.nome_turma,
+          expectedPrompt: 'Escreva o nome da turma',
+          warningNote: 'Ao excluir esta turma, os alunos e resultados vinculados a ela também serão removidos (com backup completo por 7 dias na Lixeira).',
+          onConfirm: async () => {
+            await apiCall('excluirTurma', { turma_id: turma.turma_id });
+            await ctx.refreshBootstrap();
+            showToast(`Turma "${turma.nome_turma}" excluída (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            rerender();
+          }
+        });
+      });
       root.querySelector('#switch-to-batch')?.addEventListener('click', () => {
         openTurmasLoteModal(ctx, rerender);
       });
@@ -1844,8 +1923,27 @@ function openUsuarioModal(target, ctx, rerender) {
         </div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="cancel-usr">Cancelar</button><button class="btn btn-primary" id="save-usr">Salvar</button>`,
+    footerHtml: `
+      ${target && isAdm && String(target.usuario_id) !== String(ctx.user.usuario_id) ? `<button type="button" class="btn btn-danger" id="del-usr" style="margin-right:auto;">Excluir Usuário</button>` : ''}
+      <button class="btn" id="cancel-usr">Cancelar</button>
+      <button class="btn btn-primary" id="save-usr">Salvar</button>
+    `,
     onMount: (root, close) => {
+      root.querySelector('#del-usr')?.addEventListener('click', () => {
+        const firstWord = getFirstWord(target.nome);
+        openConfirmDeleteModal({
+          entityLabel: 'Usuário',
+          itemName: `${target.nome} (${target.login})`,
+          itemId: target.usuario_id,
+          expectedText: firstWord,
+          expectedPrompt: 'Escreva o primeiro nome do usuário',
+          onConfirm: async () => {
+            await apiCall('excluirUsuario', { usuario_id: target.usuario_id });
+            showToast(`Usuário "${target.nome}" excluído (backup salvo por 7 dias na Lixeira).`, 'success', 4500);
+            rerender();
+          }
+        });
+      });
       const pSel = root.querySelector('#usr-perfil-sel');
       const eWrap = root.querySelector('#usr-escola-wrap');
       const eSel = eWrap.querySelector('select');
@@ -1884,5 +1982,125 @@ function openUsuarioModal(target, ctx, rerender) {
         }
       });
     }
+  });
+}
+
+async function renderLixeiraTab(body, ctx, rerender) {
+  body.innerHTML = `<div class="card"><p style="color:var(--text-secondary);">Carregando backups da Lixeira (7 dias)...</p></div>`;
+  let itens = [];
+  try {
+    const res = await apiCall('listarLixeira');
+    itens = res.itens || [];
+  } catch (err) {
+    body.innerHTML = `<div class="card"><p style="color:var(--danger);">${esc(err.message)}</p></div>`;
+    return;
+  }
+
+  const ENTIDADE_LABELS = {
+    PROVA: 'Prova',
+    MATERIA: 'Matéria',
+    ESCOLA: 'Escola',
+    TURMA: 'Turma',
+    ALUNO: 'Aluno',
+    USUARIO: 'Usuário'
+  };
+
+  const formatDaysLeft = (expIso) => {
+    const diffMs = new Date(expIso).getTime() - Date.now();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Expirando';
+    const days = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+    return days === 1 ? 'Expira em 1 dia' : `Expira em ${days} dias`;
+  };
+
+  body.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Lixeira / Backup de Exclusões (Retenção de 7 dias)</h3>
+          <p class="card-subtitle">
+            Itens excluídos permanentemente ficam salvos aqui por 7 dias na aba <code>Lixeira_Backup</code> da planilha para restauração de emergência (incluindo alunos e resultados vinculados).
+          </p>
+        </div>
+        <button class="btn btn-sm" id="btn-refresh-lixeira">${icon('refresh', { size: 14 })} Atualizar</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Tipo</th>
+              <th>Item Excluído</th>
+              <th>Dados Vinculados no Backup</th>
+              <th>Excluído por / Data</th>
+              <th>Validade</th>
+              <th>Ação</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itens.length === 0 ? `<tr><td colspan="6" style="text-align:center;color:var(--text-secondary);">Nenhum backup ativo na lixeira dos últimos 7 dias.</td></tr>` : ''}
+            ${itens.map((it) => `
+              <tr>
+                <td><span class="badge badge-neutral">${esc(ENTIDADE_LABELS[it.entidade] || it.entidade)}</span></td>
+                <td>
+                  <strong>${esc(it.nome_exibicao)}</strong>
+                  <div style="font-size:11px;color:var(--text-secondary);">ID: ${esc(it.entidade_id)}</div>
+                </td>
+                <td style="font-size:12.5px;color:var(--text-secondary);">${esc(it.resumo_vinculos || '-')}</td>
+                <td style="font-size:12.5px;">
+                  <div>${esc(it.excluido_por)}</div>
+                  <div style="font-size:11px;color:var(--text-secondary);">${esc(formatDateTime(it.excluido_em))}</div>
+                </td>
+                <td><span class="badge badge-warning">${esc(formatDaysLeft(it.expira_em))}</span></td>
+                <td>
+                  <button class="btn btn-sm btn-success" data-restore-bkp="${esc(it.backup_id)}">${icon('refresh', { size: 14 })} Restaurar</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  body.querySelector('#btn-refresh-lixeira')?.addEventListener('click', () => renderLixeiraTab(body, ctx, rerender));
+  body.querySelectorAll('[data-restore-bkp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = itens.find((x) => x.backup_id === btn.dataset.restoreBkp);
+      if (!item) return;
+      openModal({
+        title: `Restaurar ${ENTIDADE_LABELS[item.entidade] || item.entidade}`,
+        bodyHtml: `
+          <p style="margin:0 0 10px;font-size:14px;">
+            Deseja restaurar <strong>${esc(item.nome_exibicao)}</strong> e todos os dados vinculados salvos neste backup?
+          </p>
+          <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">
+            Conteúdo do backup: <strong>${esc(item.resumo_vinculos || 'Registro principal')}</strong>.
+          </p>
+        `,
+        footerHtml: `
+          <button class="btn" id="cancel-rest">Cancelar</button>
+          <button class="btn btn-success" id="confirm-rest">Sim, restaurar agora</button>
+        `,
+        onMount: (root, close) => {
+          root.querySelector('#cancel-rest').addEventListener('click', close);
+          root.querySelector('#confirm-rest').addEventListener('click', async () => {
+            const cBtn = root.querySelector('#confirm-rest');
+            cBtn.disabled = true;
+            cBtn.textContent = 'Restaurando...';
+            try {
+              await apiCall('restaurarBackup', { backup_id: item.backup_id });
+              await ctx.refreshBootstrap();
+              showToast(`"${item.nome_exibicao}" restaurado com sucesso!`, 'success', 4500);
+              close();
+              rerender();
+            } catch (err) {
+              showToast(err.message, 'danger', 5000);
+              cBtn.disabled = false;
+              cBtn.textContent = 'Sim, restaurar agora';
+            }
+          });
+        }
+      });
+    });
   });
 }

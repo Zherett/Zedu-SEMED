@@ -541,3 +541,155 @@ export function badgeForOficial(status) {
     default: return '<span class="badge badge-warning"><span class="badge-dot"></span>Pendente</span>';
   }
 }
+
+export function getFirstWord(text) {
+  const clean = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  return clean.split(' ')[0];
+}
+
+/**
+ * Modal reutilizável de exclusão segura em 2 etapas:
+ * Etapa 1: exige digitar o texto de confirmação (primeiro nome ou nome completo)
+ * Etapa 2: após conferir, exige confirmação final de exclusão permanente
+ *          (informando sobre o backup de 7 dias na Lixeira).
+ */
+export function openConfirmDeleteModal({
+  entityLabel,
+  itemName,
+  itemId = '',
+  expectedText,
+  expectedPrompt,
+  warningNote = '',
+  onConfirm
+}) {
+  const expectedClean = String(expectedText || '').trim();
+  const expectedNorm = normalizeName(expectedClean);
+
+  const openStep1 = () => {
+    openModal({
+      title: `Excluir ${entityLabel}`,
+      bodyHtml: `
+        <div class="grid" style="gap:12px;">
+          <div style="padding:12px 14px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border-strong);">
+            <div style="font-size:11.5px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;font-weight:700;">
+              ${esc(entityLabel)} selecionado(a) para exclusão
+            </div>
+            <div style="font-size:16px;font-weight:800;margin-top:4px;color:var(--text-primary);">${esc(itemName)}</div>
+            ${itemId ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:3px;">ID único: <code>${esc(itemId)}</code></div>` : ''}
+          </div>
+
+          ${warningNote ? `
+            <div class="alert-banner warning" style="font-size:12.5px;">
+              <span style="color:var(--warning-text);margin-top:1px;">${icon('alert-triangle', { size: 16 })}</span>
+              <div>${esc(warningNote)}</div>
+            </div>
+          ` : ''}
+
+          <div class="field">
+            <label style="font-size:13px;">
+              ${esc(expectedPrompt)}:
+              <strong style="display:inline-block;margin-left:4px;padding:2px 8px;border-radius:6px;background:var(--bg-elevated);border:1px solid var(--danger);color:var(--danger-text);">${esc(expectedClean)}</strong>
+            </label>
+            <input class="input" id="del-confirm-input" type="text" autocomplete="off"
+              placeholder="Digite exatamente: ${esc(expectedClean)}" />
+            <div id="del-confirm-feedback" style="font-size:12px;margin-top:5px;min-height:18px;color:var(--text-secondary);">
+              A confirmação ignora acentos e letras maiúsculas/minúsculas.
+            </div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn" id="del-s1-cancel">Cancelar</button>
+        <button type="button" class="btn btn-danger" id="del-s1-next" disabled>Continuar para exclusão</button>
+      `,
+      onMount: (root, close) => {
+        const inp = root.querySelector('#del-confirm-input');
+        const fb = root.querySelector('#del-confirm-feedback');
+        const nextBtn = root.querySelector('#del-s1-next');
+
+        const validate = () => {
+          const typed = String(inp.value || '').trim();
+          const ok = Boolean(expectedNorm) && normalizeName(typed) === expectedNorm;
+          nextBtn.disabled = !ok;
+          if (!typed) {
+            fb.style.color = 'var(--text-secondary)';
+            fb.textContent = 'A confirmação ignora acentos e letras maiúsculas/minúsculas.';
+          } else if (ok) {
+            fb.style.color = 'var(--success-text)';
+            fb.innerHTML = `<span class="inline-icon-text">${icon('check-circle', { size: 14 })} <strong>O nome confere!</strong> Clique em "Continuar para exclusão".</span>`;
+          } else {
+            fb.style.color = 'var(--danger-text)';
+            fb.textContent = 'O texto digitado ainda não confere com o nome destacado acima.';
+          }
+        };
+
+        inp.addEventListener('input', validate);
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!nextBtn.disabled) openStep2();
+          }
+        });
+        setTimeout(() => inp.focus(), 40);
+
+        root.querySelector('#del-s1-cancel').addEventListener('click', close);
+        nextBtn.addEventListener('click', () => {
+          if (!nextBtn.disabled) openStep2();
+        });
+      }
+    });
+  };
+
+  const openStep2 = () => {
+    openModal({
+      title: `Confirmar Exclusão Permanente — ${entityLabel}`,
+      bodyHtml: `
+        <div class="grid" style="gap:12px;">
+          <div class="alert-banner danger">
+            <span style="color:var(--danger-text);margin-top:2px;">${icon('alert-triangle', { size: 18 })}</span>
+            <div>
+              <strong style="color:var(--danger-text);font-size:14px;">O nome confere. Deseja realmente excluir permanentemente?</strong>
+              <p style="margin:6px 0 0;font-size:13px;">
+                Você está prestes a excluir <strong>${esc(entityLabel)}: ${esc(itemName)}</strong>
+                ${itemId ? ` (<code>${esc(itemId)}</code>)` : ''}.
+              </p>
+            </div>
+          </div>
+
+          <div class="alert-banner info" style="font-size:12.5px;">
+            <span style="color:var(--accent);margin-top:1px;">${icon('info', { size: 16 })}</span>
+            <div>
+              <strong>Backup de segurança (7 dias):</strong> os dados excluídos (incluindo registros vinculados) ficarão salvos automaticamente na aba <strong>Lixeira (7 dias)</strong> em Cadastros caso precise restaurar por engano.
+            </div>
+          </div>
+        </div>
+      `,
+      footerHtml: `
+        <button type="button" class="btn" id="del-s2-back">Voltar</button>
+        <button type="button" class="btn btn-danger" id="del-s2-confirm">Sim, excluir permanentemente</button>
+      `,
+      onMount: (root, close) => {
+        const backBtn = root.querySelector('#del-s2-back');
+        const confirmBtn = root.querySelector('#del-s2-confirm');
+        backBtn.addEventListener('click', openStep1);
+        confirmBtn.addEventListener('click', async () => {
+          confirmBtn.disabled = true;
+          backBtn.disabled = true;
+          confirmBtn.textContent = 'Excluindo...';
+          try {
+            await onConfirm();
+            close();
+          } catch (err) {
+            showToast(err.message || 'Erro ao excluir registro.', 'danger', 5500);
+            confirmBtn.disabled = false;
+            backBtn.disabled = false;
+            confirmBtn.textContent = 'Sim, excluir permanentemente';
+          }
+        });
+      }
+    });
+  };
+
+  openStep1();
+}
